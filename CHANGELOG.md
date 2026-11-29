@@ -7,6 +7,8 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+## [1.0.0-beta.96] - 2026-11-29
+
 ### Changed
 
 - The optional `@utexo/rgb-lib-wasm` peer now requires `^1.0.0-beta.7`.
