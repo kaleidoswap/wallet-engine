@@ -7,6 +7,8 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+## [1.0.0-beta.97] - 2026-11-30
+
 ### Added
 
 - RGB-L1 (wasm): instant offers, pre-signed RGB sales, as the optional
