@@ -86,6 +86,7 @@ function buyerAccount(calls: any[], over: Record<string, any> = {}) {
       calls.push(['fail', ...a])
       return true
     },
+    abortPendingVanillaTx: async (txid: string) => calls.push(['release', txid]),
     presignSale: async () => RAW_OFFER,
     ...over,
   }
@@ -97,6 +98,8 @@ describe('instant offer helpers', () => {
     expect(o.offerId).toBe(SELLER_OP)
     expect(o.stage).toBe('sold')
     expect(o.txid).toBe('dd'.repeat(32))
+    expect(o.listing.media).toEqual({})
+    expect(toInstantOffer({ ...RAW_OFFER, media: { d: 'eA==' } }).listing.media).toEqual({ d: 'eA==' })
     expect(o.listing).toMatchObject({
       version: 1,
       transferId: SELLER_OP,
@@ -195,7 +198,23 @@ describe('RgbLibWasmAdapter instant offers', () => {
     ;(adapter as any).sendAsset = sendAsset
     expect(await adapter.cancelInstantOffer({ offerId: SELLER_OP })).toEqual({ txid: 'ab'.repeat(32) })
     expect(reservations).toEqual([[manualOp, otherOp], [manualOp]])
-    expect(sendAsset).toHaveBeenCalledWith(expect.objectContaining({ token: ASSET, amount: 300, invoice: 'rgb:self' }))
+    expect(sendAsset).toHaveBeenCalledWith(expect.objectContaining({ token: ASSET, amount: 300, invoice: 'rgb:self', donation: true }))
+  })
+
+  it('moves the tokens onto their own output with a send broadcast at once', async () => {
+    const adapter = connected({
+      presignSale: async () => RAW_OFFER,
+      witnessReceive: async () => ({ invoice: 'rgb:self', recipientId: 'wvout:self' }),
+    })
+    const sendAsset = vi.fn(async () => ({ txid: 'cd'.repeat(32) }))
+    ;(adapter as any).sendAsset = sendAsset
+    expect(await adapter.prepareInstantOfferOutput({ assetId: ASSET, amount: '300' })).toEqual({
+      txid: 'cd'.repeat(32),
+      recipientId: 'wvout:self',
+    })
+    expect(sendAsset).toHaveBeenCalledWith(
+      expect.objectContaining({ token: ASSET, amount: 300, recipient: 'rgb:self', donation: true }),
+    )
   })
 
   it('buys: checks, begins, then signs only the PSBT it built', async () => {
@@ -221,6 +240,7 @@ describe('RgbLibWasmAdapter instant offers', () => {
     const begin = calls.find((c) => c[0] === 'begin')
     expect(begin.slice(2, 8)).toEqual(['cHNidP8=', new Uint8Array([0, 1, 2]), ASSET, '300', 'wvout:buyer', 2n])
     expect(begin[8]).toEqual([{ script: FEE_SCRIPT, sats: 1000 }])
+    expect(begin[9]).toEqual({})
     const receive = calls.find((c) => c[0] === 'receive')
     expect(receive.slice(2, 4)).toEqual([ASSET, { Fungible: 300 }])
     expect(receive[6]).toBe(3)
@@ -256,6 +276,34 @@ describe('RgbLibWasmAdapter instant offers', () => {
       adapter.beginInstantOfferPurchase({ listing: LISTING, offer: TERMS, maxBtcSpend: 20000 }),
     ).rejects.toMatchObject({ code: 'SPEND_LIMIT_EXCEEDED' })
     expect(calls.find((c) => c[0] === 'fail')?.[2]).toBe(7)
+    expect(calls.find((c) => c[0] === 'release')).toEqual(['release', 'cc'.repeat(32)])
+  })
+
+  it('passes the listing media and releases the coins when the user declines', async () => {
+    const calls: any[] = []
+    const adapter = connected(buyerAccount(calls))
+    const media = { ['ab'.repeat(32)]: 'cGljdHVyZQ==' }
+    const { purchaseId } = await adapter.beginInstantOfferPurchase({ listing: { ...LISTING, media }, offer: TERMS })
+    expect(calls.find((c) => c[0] === 'begin')[9]).toEqual(media)
+    await adapter.abortInstantOfferPurchase(purchaseId)
+    expect(calls.filter((c) => c[0] === 'release')).toEqual([['release', purchaseId]])
+    expect(calls.find((c) => c[0] === 'fail')?.[2]).toBe(7)
+    // after a restart the purchase is gone, the coins are still released
+    await adapter.abortInstantOfferPurchase('dd'.repeat(32))
+    expect(calls.filter((c) => c[0] === 'release').at(-1)).toEqual(['release', 'dd'.repeat(32)])
+  })
+
+  it('releases the coins of purchases a restart left behind', async () => {
+    const calls: any[] = []
+    const adapter = connected({
+      listPendingVanillaTxs: async () => [
+        { txid: 'aa'.repeat(32), type: 'PresignedPurchase' },
+        { txid: 'bb'.repeat(32), type: 'SendBtc' },
+      ],
+      abortPendingVanillaTx: async (txid: string) => calls.push(txid),
+    })
+    await (adapter as any).releaseStalePurchases()
+    expect(calls).toEqual(['aa'.repeat(32)])
   })
 
   it('refuses a listing that moves another asset or amount before importing it', async () => {

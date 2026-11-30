@@ -390,6 +390,11 @@ export interface RgbInstantOfferPackage {
   receiverVout: 2
   /** Relayed unchanged. */
   protocolState: string
+  /**
+   * The asset's media files, base64 by hex SHA-256 digest. The buyer has no proxy to fetch
+   * them from; each is checked against the digest the contract names.
+   */
+  media?: Record<string, string>
 }
 
 /**
@@ -406,6 +411,7 @@ export type RgbInstantOfferListing =
       assetId?: string
       amount?: string | number
       priceSats?: string | number
+      media?: Record<string, string>
     }
 
 /** `ready`: signed and live; `cancelling`: the cancel move is pending, a buyer can still win. */

@@ -85,6 +85,7 @@ export function toInstantOfferPackage(raw: any): RgbInstantOfferPackage {
     sellerPayoutVout: 1,
     receiverVout: 2,
     protocolState: '',
+    media: raw?.media && typeof raw.media === 'object' ? { ...(raw.media as Record<string, string>) } : {},
   }
 }
 
@@ -112,6 +113,7 @@ export interface NormalizedListing {
   assetId: string
   amount: string
   priceSats: string
+  media?: Record<string, string>
 }
 
 export function normalizeListing(listing: RgbInstantOfferListing, offer: RgbInstantOfferTerms): NormalizedListing {
@@ -148,6 +150,7 @@ export function normalizeListing(listing: RgbInstantOfferListing, offer: RgbInst
     assetId,
     amount,
     priceSats,
+    ...(l.media && typeof l.media === 'object' ? { media: l.media as Record<string, string> } : {}),
   }
 }
 

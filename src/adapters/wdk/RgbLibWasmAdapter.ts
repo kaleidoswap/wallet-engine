@@ -424,6 +424,7 @@ export class RgbLibWasmAdapter
       throw e
     }
     this.connected = true
+    if (typeof rawWallet.presignSale === 'function') await this.releaseStalePurchases()
     // The consistency check already ran a full scan.
     if (skipConsistencyCheck) await this.recoverBtcStateIfThin()
   }
@@ -1114,6 +1115,8 @@ export class RgbLibWasmAdapter
       amount,
       feeRate: params.feeRate,
       witnessData: { amountSat: INSTANT_OFFER_OUTPUT_SATS },
+      // to this wallet: broadcast now, not once a later refresh acknowledges it
+      donation: true,
       signal: params.signal,
     })
     return { txid: sent.txid, recipientId: receive.recipientId }
@@ -1194,6 +1197,8 @@ export class RgbLibWasmAdapter
         amount,
         feeRate: params.feeRate,
         witnessData: { amountSat: INSTANT_OFFER_OUTPUT_SATS },
+        // to this wallet: broadcast now, not once a later refresh acknowledges it
+        donation: true,
         signal: params.signal,
       })
       return { txid: sent.txid }
@@ -1283,9 +1288,11 @@ export class RgbLibWasmAdapter
         receive.recipientId,
         feeRate,
         outputs,
+        listing.media ?? {},
       )
       const netSpendSats = toFiniteNumber(buy?.netSpendSats)
       if (params.maxBtcSpend != null && netSpendSats > params.maxBtcSpend) {
+        await this.releasePurchaseCoins(String(buy?.txid ?? ''))
         throw new ProtocolError(
           `The purchase costs ${netSpendSats} sats, above the ${params.maxBtcSpend} allowed`,
           'RGB_L1',
@@ -1344,10 +1351,40 @@ export class RgbLibWasmAdapter
   }
 
   async abortInstantOfferPurchase(purchaseId: string): Promise<void> {
+    // The coins are released by the purchase id (its TXID), also after a restart lost the purchase.
+    await this.releasePurchaseCoins(purchaseId)
     const p = this.instantPurchases.get(purchaseId)
     if (!p) return
     this.instantPurchases.delete(purchaseId)
     await this.failPurchaseReceive(p.batchTransferIdx)
+  }
+
+  /** Release the coins a begun purchase reserved. */
+  private async releasePurchaseCoins(txid: string): Promise<void> {
+    if (!txid || typeof (this.account as Record<string, unknown>)?.abortPendingVanillaTx !== 'function') return
+    try {
+      await this.account.abortPendingVanillaTx(txid)
+    } catch {
+      // not reserved (already ended or aborted)
+    }
+  }
+
+  /**
+   * A purchase lives only in this adapter's memory, so one begun before a restart can never
+   * complete: release the coins it still reserves.
+   */
+  private async releaseStalePurchases(): Promise<void> {
+    if (typeof (this.account as Record<string, unknown>)?.listPendingVanillaTxs !== 'function') return
+    try {
+      const pending: any[] = (await this.account.listPendingVanillaTxs()) ?? []
+      for (const tx of pending) {
+        if (String(tx?.type) === 'PresignedPurchase' && !this.instantPurchases.has(String(tx?.txid))) {
+          await this.releasePurchaseCoins(String(tx.txid))
+        }
+      }
+    } catch (e) {
+      console.warn('[RGB-L1] could not release stale purchases:', describeRgbLibError(e))
+    }
   }
 
   private async failPurchaseReceive(batchTransferIdx: number | undefined): Promise<void> {
