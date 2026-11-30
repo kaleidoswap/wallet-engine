@@ -7,6 +7,18 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+### Added
+
+- RGB-L1 (wasm) instant offers: a listing package carries the asset's media
+  files (`media`), passed to the buyer's wallet, which checks them against
+  the contract. Needs `@kaleidorg/rgb-lib-wasm` 1.0.0-ks.6.
+
+### Fixed
+
+- RGB-L1 (wasm) instant offers: the coins a begun purchase reserves are
+  released when it is aborted, when the spend limit refuses it, and on
+  connect for a purchase a restart left behind.
+
 ## [1.0.0-beta.97] - 2026-11-30
 
 ### Added
