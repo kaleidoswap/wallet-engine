@@ -1649,7 +1649,17 @@ export class RgbLibWasmAdapter
     const sealAmount = params.sealAmount == null ? amount : toAmountString(params.sealAmount, 'seal amount')
     const changeSats = params.partial && BigInt(amount) < BigInt(sealAmount) ? P2P_PARTIAL_CHANGE_SATS : 0
     const payoutScript = this.addressScript(params.seller.address)
-    const receive = await this.receiveRgb({ amount: Number(amount), durationSeconds: P2P_INVOICE_DURATION_SECS })
+    // bind the invoice to the asset when this wallet knows it (rgb-lib refuses an unknown one);
+    // the engine checks the asset and amount again before signing
+    const known = await this.account.getAssetBalance(params.assetId).then(
+      () => true,
+      () => false,
+    )
+    const receive = await this.receiveRgb({
+      assetId: known ? params.assetId : null,
+      amount: Number(amount),
+      durationSeconds: P2P_INVOICE_DURATION_SECS,
+    })
     try {
       await this.account.swapBuyHold(receive.recipientId)
       const feeRate = BigInt(Math.round(params.feeRate ?? defaultRgbFeeRate(this.network)))

@@ -228,6 +228,9 @@ describe('RgbLibWasmAdapter interactive swaps', () => {
         return { psbt: PSBT_B64, feeSats: 300n, netSpendSats: 21300n }
       },
       swapBuyCancel: async (_o: unknown, rid: string) => calls.push(['cancel', rid]),
+      getAssetBalance: async () => {
+        throw new Error('Asset not found')
+      },
     }
     const adapter = connected(account)
     const seller = { sealTxid: SEAL_TXID, sealVout: 1, address: PAYOUT_ADDRESS }
@@ -250,6 +253,8 @@ describe('RgbLibWasmAdapter interactive swaps', () => {
     const draft = calls.find((c) => c[0] === 'draft')
     expect(draft.slice(2, 9)).toEqual(['bcrt:utxob:buyer', ASSET, '300', SEAL, PAYOUT_SCRIPT, '20000', '600'])
     expect(calls.map((c) => c[0])).toEqual(['receive', 'hold', 'draft'])
+    // an unknown asset: an any-asset invoice, the engine checks the asset before signing
+    expect(calls[0][2]).toBeNull()
 
     calls.length = 0
     await expect(
