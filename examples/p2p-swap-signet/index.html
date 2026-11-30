@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>RGB P2P swap test</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { max-width: 980px; margin: 0 auto; padding: 16px; }
+  fieldset { margin: 12px 0; border: 1px solid #8884; border-radius: 8px; }
+  label { display: inline-block; margin: 4px 12px 4px 0; }
+  input { width: 9em; } input.wide { width: 32em; }
+  button { margin: 4px 6px 4px 0; }
+  pre#log { background: #8881; padding: 8px; max-height: 420px; overflow: auto; white-space: pre-wrap; font-size: 12px; }
+  .muted { opacity: .7; font-size: 13px; }
+</style>
+</head>
+<body>
+<h1>RGB P2P swap test (signet)</h1>
+<p class="muted">This page plays the market: it relays UniSat's seven "pure P2P" steps between the KaleidoSwap
+wallet engine running in this page and the UniSat extension in this browser. Public signet only.</p>
+
+<fieldset><legend>KaleidoSwap wallet (in this page)</legend>
+  <div id="ks-info">not connected</div>
+  <button id="ks-connect">Connect / create</button>
+  <button id="ks-refresh">Refresh</button>
+  <button id="ks-utxos">Create RGB UTXOs</button>
+  <label>Ticker <input id="ks-ticker" value="KSWP" /></label>
+  <label>Supply <input id="ks-supply" value="1000" /></label>
+  <button id="ks-issue">Issue NIA</button>
+  <button id="ks-reset" class="muted">Forget this test wallet</button>
+</fieldset>
+
+<fieldset><legend>UniSat (extension)</legend>
+  <div id="us-info">not connected</div>
+  <button id="us-connect">Connect (switch to signet)</button>
+  <button id="us-assets">Show RGB assets</button>
+  <label>Send to UniSat: amount <input id="us-fund-amount" value="300" /></label>
+  <button id="us-fund">Send asset from KaleidoSwap to UniSat</button>
+</fieldset>
+
+<fieldset><legend>Trade</legend>
+  <label>Asset ID <input id="t-asset" class="wide" /></label><br />
+  <label>Amount <input id="t-amount" value="300" /></label>
+  <label>Price (sats) <input id="t-price" value="20000" /></label>
+  <label><input id="t-partial" type="checkbox" style="width:auto" /> partial fill</label>
+  <div>
+    <button id="a-run">A: KaleidoSwap sells → UniSat buys</button>
+    <button id="b-run">B: UniSat sells → KaleidoSwap buys</button>
+    <button id="t-stop">Stop after this step</button>
+  </div>
+</fieldset>
+
+<pre id="log"></pre>
+<script type="module" src="./main.ts"></script>
+</body>
+</html>

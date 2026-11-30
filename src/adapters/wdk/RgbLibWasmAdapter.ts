@@ -26,6 +26,11 @@ import type {
   RgbInstantOffer,
   RgbInstantOfferBuyParams,
   RgbInstantOfferPurchase,
+  IRgbP2pSwapOperations,
+  RgbP2pBuy,
+  RgbP2pListing,
+  RgbP2pSale,
+  RgbP2pSaleStage,
 } from '../IProtocolAdapter'
 import {
   ProtocolType,
@@ -67,6 +72,18 @@ import {
   toAmountString,
   toInstantOffer,
 } from './rgbInstantOffers'
+import {
+  P2P_INVOICE_DURATION_SECS,
+  P2P_PARTIAL_CHANGE_SATS,
+  P2P_SWAP_METHODS,
+  bigintString,
+  p2pSwapError,
+  p2pSwapsUnsupported,
+  psbtHex,
+  swapInvalid,
+  toP2pBuy,
+  toP2pSale,
+} from './rgbP2pSwaps'
 
 export interface RgbLibWasmAdapterConfig extends BaseProtocolConfig {
   protocol: 'RGB_L1'
@@ -329,7 +346,12 @@ export type SendAssetParams = {
 
 export class RgbLibWasmAdapter
   extends BaseWdkAdapter
-  implements IProtocolAdapter, IRgbHtlcOperations, IRgbPreviewOperations, IRgbInstantOfferOperations
+  implements
+    IProtocolAdapter,
+    IRgbHtlcOperations,
+    IRgbPreviewOperations,
+    IRgbInstantOfferOperations,
+    IRgbP2pSwapOperations
 {
   readonly protocolName: ProtocolType = 'RGB_L1'
   readonly capabilities = PROTOCOL_OPERATIONS.RGB_L1
@@ -341,6 +363,7 @@ export class RgbLibWasmAdapter
   private transportEndpoints: string[] = []
   private wasmModule: any = null
   private rgbNetwork = 'Mainnet'
+  private indexerUrl = ''
   /** Purchases begun and not completed yet, by purchase id (the purchase TXID). */
   private instantPurchases = new Map<string, PendingInstantPurchase>()
 
@@ -352,6 +375,7 @@ export class RgbLibWasmAdapter
     await this.releasePreviousConnection()
     this.network = cfg.network ?? 'mainnet'
     this.transportEndpoints = cfg.transportEndpoints ?? []
+    this.indexerUrl = cfg.indexerUrl.replace(/\/+$/, '')
     const rgbNetwork = toRgbNetwork(this.network)
     this.rgbNetwork = rgbNetwork
 
@@ -395,6 +419,7 @@ export class RgbLibWasmAdapter
     this.account = serializeWasmAccount(rawWallet)
     this.exposeHtlcOperations(typeof rawWallet.psbtOpPrepare === 'function')
     this.exposeInstantOfferOperations(typeof rawWallet.presignSale === 'function')
+    this.exposeP2pSwapOperations(typeof rawWallet.swapSaleBegin === 'function')
     const skipConsistencyCheck = cfg.skipConsistencyCheck ?? false
     const goOnline = (evmChains: Record<string, unknown>) =>
       this.account.goOnline({
@@ -1394,6 +1419,325 @@ export class RgbLibWasmAdapter
     } catch (e) {
       console.warn('[RGB-L1] could not fail an abandoned purchase receive:', describeRgbLibError(e))
     }
+  }
+
+  // --- Interactive swaps (UniSat's pure P2P flow) ---------------------------
+
+  private exposeP2pSwapOperations(available: boolean): void {
+    for (const name of P2P_SWAP_METHODS) {
+      if (available) delete (this as Record<string, unknown>)[name]
+      else Object.defineProperty(this, name, { value: undefined, configurable: true, writable: true })
+    }
+  }
+
+  private requireP2pSwaps(): void {
+    this.assertConnected()
+    if (typeof (this.account as Record<string, unknown> | null)?.swapSaleBegin !== 'function') {
+      throw p2pSwapsUnsupported()
+    }
+  }
+
+  private addressScript(address: string): string {
+    try {
+      return hex.encode(OutScript.encode(BtcAddress(btcNetworkFor(this.rgbNetwork)).decode(address)))
+    } catch {
+      throw new ProtocolError('Invalid address', 'RGB_L1', 'INVALID_PARAMS')
+    }
+  }
+
+  /** An output's script from the indexer: the seller's seal as the chain has it. */
+  private async outputScript(txid: string, vout: number): Promise<string> {
+    const res = await fetch(`${this.indexerUrl}/tx/${encodeURIComponent(txid)}`)
+    if (!res.ok) throw new ProtocolError(`Indexer error ${res.status} reading ${txid}`, 'RGB_L1', 'NETWORK')
+    const tx: any = await res.json()
+    const script = tx?.vout?.[vout]?.scriptpubkey
+    if (typeof script !== 'string') throw new ProtocolError(`No output ${txid}:${vout}`, 'RGB_L1', 'INVALID_PARAMS')
+    return script
+  }
+
+  async p2pListable(params: { assetId: string; amount: string | number; partial?: boolean }): Promise<RgbP2pListing> {
+    this.requireP2pSwaps()
+    const amount = BigInt(toAmountString(params.amount, 'amount'))
+    await this.refreshBalances()
+    const reserved = new Set<string>(await this.account.reservedOutpoints())
+    const { unspents } = await this.listRgbUnspents()
+    const candidates = unspents
+      .filter((u) => !reserved.has(u.utxo.outpoint))
+      .map((u) => ({ u, held: soleSettledAmount(u.rgb_allocations, params.assetId) }))
+      .filter((c): c is { u: (typeof unspents)[number]; held: bigint } =>
+        c.held != null && (params.partial ? c.held >= amount : c.held === amount),
+      )
+      .sort((a, b) => (a.held < b.held ? -1 : a.held > b.held ? 1 : 0))
+    const pick = candidates[0]
+    if (!pick) {
+      throw new ProtocolError(
+        params.partial
+          ? `No output holds at least ${amount} of the asset alone`
+          : `No output holds exactly ${amount} of the asset alone`,
+        'RGB_L1',
+        'INVALID_REQUEST',
+      )
+    }
+    const [sealTxid, vout] = pick.u.utxo.outpoint.split(':')
+    const sealVout = Number(vout)
+    return {
+      sealTxid,
+      sealVout,
+      sealSatoshis: pick.u.utxo.btc_amount,
+      sealScriptPubKey: await this.outputScript(sealTxid, sealVout),
+      sealAmount: pick.held.toString(),
+      sellerAddress: await this.account.getAddress(),
+    }
+  }
+
+  async beginP2pSale(params: {
+    assetId: string
+    amount: string | number
+    priceSats: string | number
+    sealOutpoint: string
+    payoutAddress: string
+    invoice: string
+    draftPsbt: string
+    partial?: boolean
+  }): Promise<RgbP2pSale> {
+    this.requireP2pSwaps()
+    const amount = toAmountString(params.amount, 'amount')
+    const priceSats = toAmountString(params.priceSats, 'price')
+    const target = this.parseInvoiceRecipient(params.invoice)
+    if (target.assetId && target.assetId !== params.assetId) throw swapInvalid('The invoice is for another asset')
+    const senderEndpoint = this.transportEndpoints[0]
+    if (!senderEndpoint) throw new ProtocolError('A swap needs a transport endpoint of its own', 'RGB_L1', 'CONFIG')
+    if (target.expirationTimestamp == null) throw swapInvalid('The invoice has no expiration')
+    // the operation ends before the invoice, leaving the buyer time to ACK and broadcast
+    const expiration = Math.min(target.expirationTimestamp - 10 * 60, nowSeconds() + P2P_INVOICE_DURATION_SECS)
+    const recipient = {
+      recipientId: target.recipientId,
+      witnessData: null,
+      assignment: { Fungible: Number(amount) },
+      transportEndpoints: target.transportEndpoints,
+      publicKey: target.publicKey,
+      encryption: target.encryption ?? 'Required',
+      expirationTimestamp: target.expirationTimestamp,
+    }
+    await this.refreshBalances()
+    try {
+      const raw = await this.account.swapSaleBegin(
+        this.online,
+        recipient,
+        params.assetId,
+        amount,
+        psbtHex(params.draftPsbt),
+        params.sealOutpoint,
+        this.addressScript(params.payoutAddress),
+        priceSats,
+        params.partial ?? false,
+        1,
+        String(expiration),
+        senderEndpoint,
+      )
+      return toP2pSale(raw)
+    } catch (e) {
+      throw p2pSwapError(e)
+    } finally {
+      await this.flushState()
+    }
+  }
+
+  async publishP2pSale(txid: string): Promise<RgbP2pSale> {
+    this.requireP2pSwaps()
+    try {
+      return toP2pSale(await this.account.swapSalePublish(this.online, txid))
+    } catch (e) {
+      throw p2pSwapError(e)
+    } finally {
+      await this.flushState()
+    }
+  }
+
+  async commitP2pSale(params: { txid: string; buyerSignedPsbt: string }): Promise<{
+    commitment: string
+    proxyTransferId: string
+    senderPublicKey: string
+    txid: string
+    buyerSignedPsbtHash: string
+  }> {
+    this.requireP2pSwaps()
+    try {
+      // the commitment binds the buyer's exact bytes: pass them on as received
+      const raw: any = await this.account.swapSaleCommit(this.online, params.txid, params.buyerSignedPsbt.trim())
+      return {
+        commitment: String(raw?.commitment ?? ''),
+        proxyTransferId: String(raw?.proxyTransferId ?? ''),
+        senderPublicKey: String(raw?.senderPublicKey ?? ''),
+        txid: String(raw?.txid ?? ''),
+        buyerSignedPsbtHash: String(raw?.buyerSignedPsbtHash ?? ''),
+      }
+    } catch (e) {
+      throw p2pSwapError(e)
+    } finally {
+      await this.flushState()
+    }
+  }
+
+  async finishP2pSale(txid: string): Promise<RgbP2pSale> {
+    this.requireP2pSwaps()
+    await this.refreshBalances()
+    await this.account.syncSwapSales(this.online)
+    await this.flushState()
+    const raw = await this.account.getSwapSale(txid)
+    if (!raw) throw new ProtocolError('No such sale of this wallet', 'RGB_L1', 'INVALID_PARAMS')
+    return toP2pSale(raw)
+  }
+
+  async cancelP2pSale(params: { txid: string; feeRate?: number; signal?: AbortSignal }): Promise<{
+    stage: RgbP2pSaleStage
+    txid?: string
+  }> {
+    this.requireP2pSwaps()
+    let sale = toP2pSale(await this.account.getSwapSale(params.txid))
+    if (sale.stage === 'coloured' || sale.stage === 'signed' || sale.stage === 'committed') {
+      sale = toP2pSale(await this.account.swapSaleCancel(this.online, params.txid))
+      await this.flushState()
+    }
+    if (sale.stage !== 'cancelling') return { stage: sale.stage }
+    // the move must spend the seal itself: hold every other output of the asset meanwhile
+    const manual: string[] = await this.account.reservedOutpoints()
+    const { unspents } = await this.listRgbUnspents()
+    const others = unspents
+      .filter((u) => u.utxo.outpoint !== sale.sealOutpoint && u.rgb_allocations.some((a) => a.asset_id === sale.assetId))
+      .map((u) => u.utxo.outpoint)
+    await this.account.setReservedOutpoints([...manual, ...others])
+    try {
+      const amount = Number(sale.sealAmount)
+      const receive = await this.receiveRgb({ assetId: sale.assetId, amount, witness: true })
+      const sent = await this.sendAsset({
+        token: sale.assetId,
+        recipient: receive.invoice,
+        invoice: receive.invoice,
+        amount,
+        feeRate: params.feeRate,
+        witnessData: { amountSat: INSTANT_OFFER_OUTPUT_SATS },
+        donation: true,
+        signal: params.signal,
+      })
+      return { stage: 'cancelling', txid: sent.txid }
+    } finally {
+      await this.account.setReservedOutpoints(manual)
+      await this.flushState()
+    }
+  }
+
+  async listP2pSales(): Promise<RgbP2pSale[]> {
+    this.requireP2pSwaps()
+    const raw: any[] = (await this.account.listSwapSales()) ?? []
+    return raw.map(toP2pSale)
+  }
+
+  async beginP2pBuy(params: {
+    assetId: string
+    amount: string | number
+    priceSats: string | number
+    seller: { sealTxid: string; sealVout: number; address: string }
+    partial?: boolean
+    sealAmount?: string | number
+    feeRate?: number
+    maxBtcSpend?: string | number
+  }): Promise<{ invoice: string; recipientId: string; draftPsbtHex: string; feeSats: string; netSpendSats: string }> {
+    this.requireP2pSwaps()
+    const amount = toAmountString(params.amount, 'amount')
+    const priceSats = toAmountString(params.priceSats, 'price')
+    const sealAmount = params.sealAmount == null ? amount : toAmountString(params.sealAmount, 'seal amount')
+    const changeSats = params.partial && BigInt(amount) < BigInt(sealAmount) ? P2P_PARTIAL_CHANGE_SATS : 0
+    const payoutScript = this.addressScript(params.seller.address)
+    const receive = await this.receiveRgb({ amount: Number(amount), durationSeconds: P2P_INVOICE_DURATION_SECS })
+    try {
+      await this.account.swapBuyHold(receive.recipientId)
+      const feeRate = BigInt(Math.round(params.feeRate ?? defaultRgbFeeRate(this.network)))
+      const draft: any = await this.account.swapBuyDraft(
+        this.online,
+        receive.recipientId,
+        params.assetId,
+        amount,
+        `${params.seller.sealTxid}:${params.seller.sealVout}`,
+        payoutScript,
+        priceSats,
+        String(changeSats),
+        feeRate,
+      )
+      const netSpend = bigintString(draft?.netSpendSats)
+      if (params.maxBtcSpend != null && BigInt(netSpend) > BigInt(toAmountString(params.maxBtcSpend, 'spend limit'))) {
+        throw new ProtocolError(`The swap costs ${netSpend} sats, above the limit`, 'RGB_L1', 'SPEND_LIMIT_EXCEEDED')
+      }
+      return {
+        invoice: receive.invoice,
+        recipientId: receive.recipientId,
+        draftPsbtHex: psbtHex(String(draft?.psbt ?? '')),
+        feeSats: bigintString(draft?.feeSats),
+        netSpendSats: netSpend,
+      }
+    } catch (e) {
+      await this.account.swapBuyCancel(this.online, receive.recipientId).catch(() => undefined)
+      throw p2pSwapError(e)
+    } finally {
+      await this.flushState()
+    }
+  }
+
+  async signP2pBuy(params: { recipientId: string; colouredPsbt: string; signal?: AbortSignal }): Promise<{
+    buyerSignedPsbtHex: string
+    txid: string
+    buyerSignedPsbtHash: string
+  }> {
+    this.requireP2pSwaps()
+    // the refresh downloads and checks the seller's transfer, holding the ACK
+    if (!(await this.account.swapReceiveInfo(params.recipientId))) await this.refreshBalances({ signal: params.signal })
+    if (!(await this.account.swapReceiveInfo(params.recipientId))) {
+      throw new ProtocolError("The seller's transfer has not arrived yet", 'RGB_L1', 'NOT_READY')
+    }
+    try {
+      const signed: any = await this.account.swapBuySign(params.recipientId, psbtHex(params.colouredPsbt))
+      return {
+        buyerSignedPsbtHex: psbtHex(String(signed?.psbt ?? '')),
+        txid: String(signed?.txid ?? ''),
+        buyerSignedPsbtHash: String(signed?.hash ?? ''),
+      }
+    } catch (e) {
+      throw p2pSwapError(e)
+    } finally {
+      await this.flushState()
+    }
+  }
+
+  async acceptP2pBuy(params: { recipientId: string; commitment: string; signal?: AbortSignal }): Promise<{
+    status: 'accepted'
+    txid: string
+  }> {
+    this.requireP2pSwaps()
+    let buy: any
+    try {
+      buy = await this.account.swapBuyCommitCheck(params.recipientId, params.commitment.trim())
+    } catch (e) {
+      throw p2pSwapError(e)
+    }
+    await this.refreshBalances({ signal: params.signal })
+    return { status: 'accepted', txid: String(buy?.txid ?? '') }
+  }
+
+  async cancelP2pBuy(recipientId: string): Promise<void> {
+    this.requireP2pSwaps()
+    try {
+      await this.account.swapBuyCancel(this.online, recipientId)
+    } catch (e) {
+      throw p2pSwapError(e)
+    } finally {
+      await this.flushState()
+    }
+  }
+
+  async listP2pBuys(): Promise<RgbP2pBuy[]> {
+    this.requireP2pSwaps()
+    const raw: any[] = (await this.account.listSwapBuys()) ?? []
+    return raw.map(toP2pBuy)
   }
 
   private exposeInstantOfferOperations(available: boolean): void {

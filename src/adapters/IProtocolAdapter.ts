@@ -530,6 +530,125 @@ export interface IRgbInstantOfferOperations {
   abortInstantOfferPurchase(purchaseId: string): Promise<void>
 }
 
+export type RgbP2pSaleStage = 'coloured' | 'signed' | 'committed' | 'done' | 'cancelling' | 'cancelled'
+
+/** A sale of this wallet in an interactive swap. */
+export interface RgbP2pSale {
+  /** The swap TXID, fixed once coloured; the sale's id. */
+  txid: string
+  stage: RgbP2pSaleStage
+  assetId: string
+  amount: string
+  sealAmount: string
+  priceSats: string
+  sealOutpoint: string
+  payoutScript: string
+  /** Output getting the rest of the seal's tokens (partial fill). */
+  changeVout?: number
+  recipientId: string
+  /** Unsigned coloured PSBT: what the buyer signs. */
+  colouredPsbtHex: string
+  /** The coloured PSBT with the seal input signed, once `signed`. */
+  makerSignedPsbtHex?: string
+  commitment?: string
+  createdAt: number
+}
+
+/** What the seller lists: the RGB output sold from and where the price goes. */
+export interface RgbP2pListing {
+  sealTxid: string
+  sealVout: number
+  sealSatoshis: number
+  sealScriptPubKey: string
+  sealAmount: string
+  sellerAddress: string
+}
+
+/** A receive of this wallet in an interactive swap. */
+export interface RgbP2pBuy {
+  recipientId: string
+  assetId?: string
+  amount?: string
+  priceSats?: string
+  txid?: string
+  signed: boolean
+  accepted: boolean
+  /** What the seller's held transfer delivers, once checked. */
+  received?: { txid: string; assetId: string; amount: string }
+  createdAt: number
+}
+
+/**
+ * Interactive RGB ↔ BTC swaps between two wallets taking turns online (UniSat's
+ * "pure P2P", Masked's `p2p*`): seller lists → buyer drafts → seller colours and
+ * signs → buyer signs → seller commits → buyer accepts and broadcasts → seller
+ * finishes. Once both have signed the swap can go out without further messages.
+ */
+export interface IRgbP2pSwapOperations {
+  /** An output holding only `assetId`: exactly `amount`, or at least it with `partial`. */
+  p2pListable(params: { assetId: string; amount: string | number; partial?: boolean }): Promise<RgbP2pListing>
+  /** Check and colour the buyer side's draft; nothing is signed or sent. Show the sale, then publish or cancel. */
+  beginP2pSale(params: {
+    assetId: string
+    amount: string | number
+    priceSats: string | number
+    sealOutpoint: string
+    payoutAddress: string
+    invoice: string
+    draftPsbt: string
+    partial?: boolean
+  }): Promise<RgbP2pSale>
+  /** Sign the seal input and post the transfer to the buyer: the buyer can complete the swap from now on. */
+  publishP2pSale(txid: string): Promise<RgbP2pSale>
+  /** Bind the buyer-signed PSBT and sign the commitment; the same PSBT again gives the same commitment. */
+  commitP2pSale(params: { txid: string; buyerSignedPsbt: string }): Promise<{
+    commitment: string
+    proxyTransferId: string
+    senderPublicKey: string
+    txid: string
+    buyerSignedPsbtHash: string
+  }>
+  /** Pick up the buyer's ACK, broadcast and settle; returns the sale. */
+  finishP2pSale(txid: string): Promise<RgbP2pSale>
+  /** Before signing: dropped. After: the tokens move back to this wallet on-chain (`txid`); a buyer may win the race. */
+  cancelP2pSale(params: { txid: string; feeRate?: number; signal?: AbortSignal }): Promise<{
+    stage: RgbP2pSaleStage
+    txid?: string
+  }>
+  listP2pSales(): Promise<RgbP2pSale[]>
+  /** A held blind receive and the draft from this wallet's coins (reserved). Fails with SPEND_LIMIT_EXCEEDED. */
+  beginP2pBuy(params: {
+    assetId: string
+    amount: string | number
+    priceSats: string | number
+    seller: { sealTxid: string; sealVout: number; address: string }
+    partial?: boolean
+    sealAmount?: string | number
+    feeRate?: number
+    maxBtcSpend?: string | number
+  }): Promise<{
+    invoice: string
+    recipientId: string
+    draftPsbtHex: string
+    feeSats: string
+    netSpendSats: string
+  }>
+  /** Wait for the seller's transfer, check it and the coloured PSBT, sign this wallet's inputs. */
+  signP2pBuy(params: { recipientId: string; colouredPsbt: string; signal?: AbortSignal }): Promise<{
+    buyerSignedPsbtHex: string
+    txid: string
+    buyerSignedPsbtHash: string
+  }>
+  /** Check the seller's commitment, ACK, and broadcast the released TX. */
+  acceptP2pBuy(params: { recipientId: string; commitment: string; signal?: AbortSignal }): Promise<{
+    status: 'accepted'
+    txid: string
+  }>
+  /** Leave before signing: the receive fails and the coins are released. */
+  cancelP2pBuy(recipientId: string): Promise<void>
+  listP2pBuys(): Promise<RgbP2pBuy[]>
+}
+
 /**
  * Wallet-state backup (RGB-L1 wasm). RGB allocations/consignments cannot be
  * rebuilt from the seed, so state is backed up after every settled transfer.
@@ -673,6 +792,7 @@ export type IProtocolAdapter = ICoreProtocolAdapter &
   Partial<IRgbOperations> &
   Partial<IRgbHtlcOperations> &
   Partial<IRgbInstantOfferOperations> &
+  Partial<IRgbP2pSwapOperations> &
   Partial<IRgbMintOperations> &
   Partial<IRgbPreviewOperations> &
   Partial<IBackupOperations> &
@@ -732,6 +852,9 @@ export function asRgbHtlcOperations(a: IProtocolAdapter): IRgbHtlcOperations | n
 }
 export function asRgbInstantOfferOperations(a: IProtocolAdapter): IRgbInstantOfferOperations | null {
   return isFn(a.createInstantOffer) && isFn(a.beginInstantOfferPurchase) ? (a as IRgbInstantOfferOperations) : null
+}
+export function asRgbP2pSwapOperations(a: IProtocolAdapter): IRgbP2pSwapOperations | null {
+  return isFn(a.beginP2pSale) && isFn(a.beginP2pBuy) ? (a as IRgbP2pSwapOperations) : null
 }
 export function asRgbMintOperations(a: IProtocolAdapter): IRgbMintOperations | null {
   return isFn(a.getReceivedMint) ? (a as IRgbMintOperations) : null
