@@ -14,7 +14,8 @@ import * as btc from '@scure/btc-signer'
 import { registerWdkModule } from '../../src/adapters/wdk/moduleLoader'
 import { RgbLibWasmAdapter } from '../../src/adapters/wdk/RgbLibWasmAdapter'
 
-const INDEXER = 'https://esplora.signet-next.kaleidoswap.com'
+// our signet esplora, through the dev server (see vite.config.ts)
+const INDEXER = `${location.origin}/esplora`
 const PROXY = 'rpcs://proxy-v1.kaleidoswap.com/json-rpc'
 const ESPLORA = 'https://mempool.space/signet/api'
 const SIGNET = btc.TEST_NETWORK
