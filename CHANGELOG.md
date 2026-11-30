@@ -18,6 +18,15 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 - RGB-L1 (wasm) instant offers: the coins a begun purchase reserves are
   released when it is aborted, when the spend limit refuses it, and on
   connect for a purchase a restart left behind.
+- RGB-L1 (wasm) instant offers: the move that puts tokens on their own output,
+  and the cancel, broadcast when sent instead of on a later refresh.
+
+### Tests
+
+- A live suite for instant offers between two wasm wallets
+  (`test/integration/rgb-instant-offers.signet.integration.test.ts`, opt-in with
+  `RUN_INSTANT_OFFER_TESTS=1`): issue, list, buy, the same-wallet refusal, a
+  cancel raced by a buyer, the sale on the seller and the settled purchase.
 
 ## [1.0.0-beta.97] - 2026-11-30
 

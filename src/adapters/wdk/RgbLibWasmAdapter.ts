@@ -1115,6 +1115,8 @@ export class RgbLibWasmAdapter
       amount,
       feeRate: params.feeRate,
       witnessData: { amountSat: INSTANT_OFFER_OUTPUT_SATS },
+      // to this wallet: broadcast now, not once a later refresh acknowledges it
+      donation: true,
       signal: params.signal,
     })
     return { txid: sent.txid, recipientId: receive.recipientId }
@@ -1195,6 +1197,8 @@ export class RgbLibWasmAdapter
         amount,
         feeRate: params.feeRate,
         witnessData: { amountSat: INSTANT_OFFER_OUTPUT_SATS },
+        // to this wallet: broadcast now, not once a later refresh acknowledges it
+        donation: true,
         signal: params.signal,
       })
       return { txid: sent.txid }

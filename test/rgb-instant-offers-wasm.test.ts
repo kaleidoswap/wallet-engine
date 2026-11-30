@@ -198,7 +198,23 @@ describe('RgbLibWasmAdapter instant offers', () => {
     ;(adapter as any).sendAsset = sendAsset
     expect(await adapter.cancelInstantOffer({ offerId: SELLER_OP })).toEqual({ txid: 'ab'.repeat(32) })
     expect(reservations).toEqual([[manualOp, otherOp], [manualOp]])
-    expect(sendAsset).toHaveBeenCalledWith(expect.objectContaining({ token: ASSET, amount: 300, invoice: 'rgb:self' }))
+    expect(sendAsset).toHaveBeenCalledWith(expect.objectContaining({ token: ASSET, amount: 300, invoice: 'rgb:self', donation: true }))
+  })
+
+  it('moves the tokens onto their own output with a send broadcast at once', async () => {
+    const adapter = connected({
+      presignSale: async () => RAW_OFFER,
+      witnessReceive: async () => ({ invoice: 'rgb:self', recipientId: 'wvout:self' }),
+    })
+    const sendAsset = vi.fn(async () => ({ txid: 'cd'.repeat(32) }))
+    ;(adapter as any).sendAsset = sendAsset
+    expect(await adapter.prepareInstantOfferOutput({ assetId: ASSET, amount: '300' })).toEqual({
+      txid: 'cd'.repeat(32),
+      recipientId: 'wvout:self',
+    })
+    expect(sendAsset).toHaveBeenCalledWith(
+      expect.objectContaining({ token: ASSET, amount: 300, recipient: 'rgb:self', donation: true }),
+    )
   })
 
   it('buys: checks, begins, then signs only the PSBT it built', async () => {
