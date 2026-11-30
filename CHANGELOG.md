@@ -7,6 +7,8 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+## [1.0.0-beta.98] - 2026-11-30
+
 ### Added
 
 - RGB-L1 (wasm) instant offers: a listing package carries the asset's media
