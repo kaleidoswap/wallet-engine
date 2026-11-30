@@ -22,6 +22,10 @@ import type {
   RgbReceivedMint,
   RgbPsbtSummary,
   IRgbPreviewOperations,
+  IRgbInstantOfferOperations,
+  RgbInstantOffer,
+  RgbInstantOfferBuyParams,
+  RgbInstantOfferPurchase,
 } from '../IProtocolAdapter'
 import {
   ProtocolType,
@@ -49,6 +53,20 @@ import type { RgbBalanceLike } from './RgbCore'
 import { BaseWdkAdapter } from './BaseWdkAdapter'
 import { defaultRgbFeeRate } from '../../lib/rgb-fee-policy'
 import { applyTransactionFilter } from '../../lib/transaction-filter'
+import {
+  INSTANT_OFFER_METHODS,
+  INSTANT_OFFER_MIN_CONFIRMATIONS,
+  INSTANT_OFFER_OUTPUT_SATS,
+  MARKET_FEE_MAX_SHARE,
+  base64ToBytes,
+  instantOfferError,
+  instantOffersUnsupported,
+  normalizeListing,
+  offerInvalid,
+  soleSettledAmount,
+  toAmountString,
+  toInstantOffer,
+} from './rgbInstantOffers'
 
 export interface RgbLibWasmAdapterConfig extends BaseProtocolConfig {
   protocol: 'RGB_L1'
@@ -311,7 +329,7 @@ export type SendAssetParams = {
 
 export class RgbLibWasmAdapter
   extends BaseWdkAdapter
-  implements IProtocolAdapter, IRgbHtlcOperations, IRgbPreviewOperations
+  implements IProtocolAdapter, IRgbHtlcOperations, IRgbPreviewOperations, IRgbInstantOfferOperations
 {
   readonly protocolName: ProtocolType = 'RGB_L1'
   readonly capabilities = PROTOCOL_OPERATIONS.RGB_L1
@@ -323,6 +341,8 @@ export class RgbLibWasmAdapter
   private transportEndpoints: string[] = []
   private wasmModule: any = null
   private rgbNetwork = 'Mainnet'
+  /** Purchases begun and not completed yet, by purchase id (the purchase TXID). */
+  private instantPurchases = new Map<string, PendingInstantPurchase>()
 
   // --- Connection ---------------------------------------------------------
   async connect(config: BaseProtocolConfig): Promise<void> {
@@ -374,6 +394,7 @@ export class RgbLibWasmAdapter
     // ("Lazy instance poisoned"). Queue every wallet call so they never overlap.
     this.account = serializeWasmAccount(rawWallet)
     this.exposeHtlcOperations(typeof rawWallet.psbtOpPrepare === 'function')
+    this.exposeInstantOfferOperations(typeof rawWallet.presignSale === 'function')
     const skipConsistencyCheck = cfg.skipConsistencyCheck ?? false
     const goOnline = (evmChains: Record<string, unknown>) =>
       this.account.goOnline({
@@ -501,6 +522,14 @@ export class RgbLibWasmAdapter
     for (const [idx, t] of refreshEntries(result)) {
       if (t?.failure != null) {
         console.warn(`[RGB-L1] refresh could not advance transfer batch ${idx}:`, describeRgbLibError(t.failure))
+      }
+    }
+    // A listing sold while offline shows up here: its output leaves the balance.
+    if (typeof (this.account as Record<string, unknown>)?.syncPresignedOffers === 'function') {
+      try {
+        await this.account.syncPresignedOffers(this.online)
+      } catch (e) {
+        console.warn('[RGB-L1] instant offer sync failed:', describeRgbLibError(e))
       }
     }
     // Flush or the settled-transfer promotion lives only in memory and is lost
@@ -1048,6 +1077,300 @@ export class RgbLibWasmAdapter
 
   private requireHtlcBinding(name: string): void {
     if (typeof (this.account as Record<string, unknown> | null)?.[name] !== 'function') throw htlcUnsupported()
+  }
+
+  // --- Instant offers (pre-signed sales) -----------------------------------
+
+  async getInstantOfferCapacity(params: { assetId: string }): Promise<{
+    spendable: string
+    ready: Array<{ outpoint: string; amount: string }>
+  }> {
+    this.requireInstantOffers('reservedOutpoints')
+    const balance: any = await this.account.getAssetBalance(params.assetId)
+    const reserved = new Set<string>(await this.account.reservedOutpoints())
+    const { unspents } = await this.listRgbUnspents()
+    const ready: Array<{ outpoint: string; amount: string }> = []
+    for (const u of unspents) {
+      if (reserved.has(u.utxo.outpoint)) continue
+      const amount = soleSettledAmount(u.rgb_allocations, params.assetId)
+      if (amount != null) ready.push({ outpoint: u.utxo.outpoint, amount: amount.toString() })
+    }
+    return { spendable: String(balance?.spendable ?? 0), ready }
+  }
+
+  async prepareInstantOfferOutput(params: {
+    assetId: string
+    amount: string | number
+    feeRate?: number
+    signal?: AbortSignal
+  }): Promise<{ txid: string; recipientId: string }> {
+    this.requireInstantOffers('presignSale')
+    const amount = Number(toAmountString(params.amount, 'amount'))
+    const receive = await this.receiveRgb({ assetId: params.assetId, amount, witness: true })
+    const sent = await this.sendAsset({
+      token: params.assetId,
+      recipient: receive.invoice,
+      invoice: receive.invoice,
+      amount,
+      feeRate: params.feeRate,
+      witnessData: { amountSat: INSTANT_OFFER_OUTPUT_SATS },
+      signal: params.signal,
+    })
+    return { txid: sent.txid, recipientId: receive.recipientId }
+  }
+
+  async createInstantOffer(params: {
+    assetId: string
+    amount: string | number
+    priceSats: string | number
+    outpoint?: string
+  }): Promise<RgbInstantOffer> {
+    this.requireInstantOffers('presignSale')
+    const amount = toAmountString(params.amount, 'amount')
+    const priceSats = toAmountString(params.priceSats, 'price')
+    let outpoint = params.outpoint
+    if (!outpoint) {
+      const { ready } = await this.getInstantOfferCapacity({ assetId: params.assetId })
+      outpoint = ready.find((r) => r.amount === amount)?.outpoint
+      if (!outpoint) {
+        throw new ProtocolError(
+          `No output holds exactly ${amount} of the asset alone: move it to its own output first`,
+          'RGB_L1',
+          'INVALID_REQUEST',
+        )
+      }
+    }
+    // a fresh vanilla address: the payout is plain BTC
+    const payoutAddress: string = await this.account.getAddress()
+    const payoutScript = hex.encode(OutScript.encode(BtcAddress(btcNetworkFor(this.rgbNetwork)).decode(payoutAddress)))
+    try {
+      const raw = await this.account.presignSale(this.online, params.assetId, amount, outpoint, payoutScript, priceSats)
+      return toInstantOffer(raw)
+    } catch (e) {
+      throw instantOfferError(e)
+    }
+  }
+
+  async getInstantOffer(offerId: string): Promise<RgbInstantOffer | null> {
+    this.requireInstantOffers('getPresignedOffer')
+    const raw = await this.account.getPresignedOffer(offerId)
+    return raw ? toInstantOffer(raw) : null
+  }
+
+  async listInstantOffers(): Promise<RgbInstantOffer[]> {
+    this.requireInstantOffers('listPresignedOffers')
+    const raw: any[] = (await this.account.listPresignedOffers()) ?? []
+    return raw.map(toInstantOffer)
+  }
+
+  async cancelInstantOffer(params: { offerId: string; feeRate?: number; signal?: AbortSignal }): Promise<{
+    txid: string
+  }> {
+    this.requireInstantOffers('cancelPresignedOffer')
+    const offer = await this.getInstantOffer(params.offerId)
+    if (!offer) throw new ProtocolError('No such offer of this wallet', 'RGB_L1', 'INVALID_PARAMS')
+    if (offer.stage !== 'ready' && offer.stage !== 'cancelling') {
+      throw new ProtocolError(`The offer is ${offer.stage}`, 'RGB_L1', 'INVALID_REQUEST')
+    }
+    if (offer.stage === 'ready') await this.account.cancelPresignedOffer(offer.offerId)
+    // The move must spend the listed output itself: reserve every other output
+    // holding the asset for the duration of the send, then restore the caller's list.
+    const live = new Set((await this.listInstantOffers()).filter((o) => o.stage === 'ready').map((o) => o.offerId))
+    const manual: string[] = ((await this.account.reservedOutpoints()) as string[]).filter(
+      (o) => !live.has(o) && o !== offer.offerId,
+    )
+    const { unspents } = await this.listRgbUnspents()
+    const others = unspents
+      .filter((u) => u.utxo.outpoint !== offer.offerId && u.rgb_allocations.some((a) => a.asset_id === offer.assetId))
+      .map((u) => u.utxo.outpoint)
+    await this.account.setReservedOutpoints([...manual, ...others])
+    try {
+      const amount = Number(offer.amount)
+      const receive = await this.receiveRgb({ assetId: offer.assetId, amount, witness: true })
+      const sent = await this.sendAsset({
+        token: offer.assetId,
+        recipient: receive.invoice,
+        invoice: receive.invoice,
+        amount,
+        feeRate: params.feeRate,
+        witnessData: { amountSat: INSTANT_OFFER_OUTPUT_SATS },
+        signal: params.signal,
+      })
+      return { txid: sent.txid }
+    } finally {
+      await this.account.setReservedOutpoints(manual)
+      await this.flushState()
+    }
+  }
+
+  async syncInstantOffers(): Promise<RgbInstantOffer[]> {
+    this.requireInstantOffers('syncPresignedOffers')
+    const changed: any[] = (await this.account.syncPresignedOffers(this.online)) ?? []
+    return changed.map(toInstantOffer)
+  }
+
+  async beginInstantOfferPurchase(params: RgbInstantOfferBuyParams): Promise<RgbInstantOfferPurchase> {
+    this.requireInstantOffers('presignedBuyBegin')
+    const listing = normalizeListing(params.listing, params.offer)
+    const price = BigInt(listing.priceSats)
+    const outputs: Array<{ script: string; sats: number }> = []
+    let marketFeeSats = 0
+    if (params.marketFee) {
+      marketFeeSats = Number(toAmountString(params.marketFee.sats, 'market fee'))
+      if (BigInt(marketFeeSats) * 100n > price * BigInt(MARKET_FEE_MAX_SHARE * 100)) {
+        throw new ProtocolError('The market fee is above 5% of the price', 'RGB_L1', 'INVALID_PARAMS')
+      }
+      let script: string
+      try {
+        script = hex.encode(OutScript.encode(BtcAddress(btcNetworkFor(this.rgbNetwork)).decode(params.marketFee.address)))
+      } catch {
+        throw new ProtocolError('Invalid market fee address', 'RGB_L1', 'INVALID_PARAMS')
+      }
+      outputs.push({ script, sats: marketFeeSats })
+    }
+    let info: any
+    try {
+      info = await this.account.checkPresignedListing(listing.psbt)
+    } catch (e) {
+      throw instantOfferError(e)
+    }
+    if (
+      String(info?.priceSats) !== listing.priceSats ||
+      String(info?.sellerOutpoint).toLowerCase() !== listing.sellerOutpoint ||
+      String(info?.templateTxid) !== listing.templateTxid
+    ) {
+      throw offerInvalid('The listing PSBT does not match its terms')
+    }
+    const consignment = base64ToBytes(listing.consignment)
+    const amount = Number(listing.amount)
+    if (!Number.isSafeInteger(amount)) throw new ProtocolError('Amount too large', 'RGB_L1', 'INVALID_PARAMS')
+    // The template must move exactly the displayed amount of the displayed asset
+    // before the asset is imported; the purchase TX is checked again when built.
+    const mod = this.wasmModule
+    if (typeof mod?.checkPresignedConsignment !== 'function' || typeof mod?.psbtUnsignedTxHex !== 'function') {
+      throw instantOffersUnsupported()
+    }
+    try {
+      mod.checkPresignedConsignment(
+        consignment,
+        mod.psbtUnsignedTxHex(listing.psbt),
+        listing.assetId,
+        listing.amount,
+        this.rgbNetwork,
+      )
+    } catch (e) {
+      throw instantOfferError(e)
+    }
+    try {
+      await this.account.saveNewAsset(this.online, consignment, listing.templateTxid)
+    } catch (e) {
+      throw offerInvalid(`The listing's consignment is not valid: ${errorMessage(e)}`)
+    }
+    const receive = await this.receiveRgb({
+      assetId: listing.assetId,
+      amount,
+      witness: true,
+      minConfirmations: INSTANT_OFFER_MIN_CONFIRMATIONS,
+    })
+    try {
+      const feeRate = BigInt(Math.round(params.feeRate ?? defaultRgbFeeRate(this.network)))
+      const buy: any = await this.account.presignedBuyBegin(
+        this.online,
+        listing.psbt,
+        consignment,
+        listing.assetId,
+        listing.amount,
+        receive.recipientId,
+        feeRate,
+        outputs,
+      )
+      const netSpendSats = toFiniteNumber(buy?.netSpendSats)
+      if (params.maxBtcSpend != null && netSpendSats > params.maxBtcSpend) {
+        throw new ProtocolError(
+          `The purchase costs ${netSpendSats} sats, above the ${params.maxBtcSpend} allowed`,
+          'RGB_L1',
+          'SPEND_LIMIT_EXCEEDED',
+        )
+      }
+      const purchaseId = String(buy?.txid ?? '')
+      this.instantPurchases.set(purchaseId, {
+        psbt: String(buy?.psbt ?? ''),
+        template: listing.psbt,
+        consignment,
+        recipientId: receive.recipientId,
+        batchTransferIdx: receive.batchTransferIdx,
+      })
+      return {
+        purchaseId,
+        assetId: listing.assetId,
+        amount: listing.amount,
+        priceSats: listing.priceSats,
+        feeSats: toFiniteNumber(buy?.feeSats),
+        marketFeeSats,
+        netSpendSats,
+        payoutAddress: BtcAddress(btcNetworkFor(this.rgbNetwork)).encode(
+          OutScript.decode(hex.decode(String(buy?.payoutScript ?? info?.payoutScript))),
+        ),
+        sellerOutpoint: listing.sellerOutpoint,
+        minConfirmations: INSTANT_OFFER_MIN_CONFIRMATIONS,
+      }
+    } catch (e) {
+      await this.failPurchaseReceive(receive.batchTransferIdx)
+      throw instantOfferError(e)
+    }
+  }
+
+  async completeInstantOfferPurchase(params: { purchaseId: string; broadcast?: boolean }): Promise<{
+    txid: string
+    signedPsbt?: string
+  }> {
+    this.requireInstantOffers('presignedBuyEnd')
+    const p = this.instantPurchases.get(params.purchaseId)
+    // Only a purchase this adapter built is signed: the PSBT never comes from the caller.
+    if (!p) throw offerInvalid('Unknown or expired purchase: start it again')
+    const broadcast = params.broadcast ?? true
+    const signed: string = await this.account.signPsbt(p.psbt)
+    let res: any
+    try {
+      res = await this.account.presignedBuyEnd(this.online, signed, p.template, p.consignment, p.recipientId, broadcast)
+    } catch (e) {
+      throw instantOfferError(e)
+    } finally {
+      await this.flushState()
+    }
+    this.instantPurchases.delete(params.purchaseId)
+    if (String(res?.status) === 'Failed') throw offerInvalid('The consignment was refused')
+    return { txid: String(res?.txid ?? params.purchaseId), ...(broadcast ? {} : { signedPsbt: signed }) }
+  }
+
+  async abortInstantOfferPurchase(purchaseId: string): Promise<void> {
+    const p = this.instantPurchases.get(purchaseId)
+    if (!p) return
+    this.instantPurchases.delete(purchaseId)
+    await this.failPurchaseReceive(p.batchTransferIdx)
+  }
+
+  private async failPurchaseReceive(batchTransferIdx: number | undefined): Promise<void> {
+    if (batchTransferIdx == null) return
+    try {
+      await this.failRgbTransfers({ batchTransferIdx })
+    } catch (e) {
+      console.warn('[RGB-L1] could not fail an abandoned purchase receive:', describeRgbLibError(e))
+    }
+  }
+
+  private exposeInstantOfferOperations(available: boolean): void {
+    for (const name of INSTANT_OFFER_METHODS) {
+      if (available) delete (this as Record<string, unknown>)[name]
+      else Object.defineProperty(this, name, { value: undefined, configurable: true, writable: true })
+    }
+  }
+
+  private requireInstantOffers(name: string): void {
+    this.assertConnected()
+    if (typeof (this.account as Record<string, unknown> | null)?.[name] !== 'function') {
+      throw instantOffersUnsupported()
+    }
   }
 
   async finalizeRgbPsbt(psbt: string): Promise<string> {
@@ -1729,4 +2052,12 @@ function firstFiniteNumber(...values: unknown[]): number | null {
     if (Number.isFinite(n)) return n
   }
   return null
+}
+
+interface PendingInstantPurchase {
+  psbt: string
+  template: string
+  consignment: Uint8Array
+  recipientId: string
+  batchTransferIdx?: number
 }

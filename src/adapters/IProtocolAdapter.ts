@@ -367,6 +367,164 @@ export interface IRgbHtlcOperations {
 }
 
 /**
+ * A pre-signed RGB sale ("instant offer") listing, in the shared versioned
+ * envelope (UniSat's v1 package). The template PSBT carries the seller's input 1
+ * signed SIGHASH_SINGLE|ANYONECANPAY; any buyer completes it with its own coins.
+ */
+export interface RgbInstantOfferPackage {
+  version: 1
+  /** Seller-side id, opaque to others: the seller's outpoint. */
+  transferId: string
+  assetId: string
+  /** Amount in base units, decimal string. */
+  amount: string
+  priceSats: string
+  /** Template PSBT (base64). */
+  psbt: string
+  /** Consignment of the template TX (base64). */
+  consignment: string
+  templateTxid: string
+  sellerOutpoint: { txid: string; vout: number }
+  sellerInputIndex: 1
+  sellerPayoutVout: 1
+  receiverVout: 2
+  /** Relayed unchanged. */
+  protocolState: string
+}
+
+/**
+ * What a buyer is given: the v1 package, or the smaller shape some markets
+ * store (`psbt`, `consignment`, `templateTxid`, `sellerOutpoint`).
+ */
+export type RgbInstantOfferListing =
+  | RgbInstantOfferPackage
+  | {
+      psbt: string
+      consignment: string
+      templateTxid: string
+      sellerOutpoint: string | { txid: string; vout: number }
+      assetId?: string
+      amount?: string | number
+      priceSats?: string | number
+    }
+
+/** `ready`: signed and live; `cancelling`: the cancel move is pending, a buyer can still win. */
+export type RgbInstantOfferStage = 'ready' | 'cancelling' | 'sold' | 'cancelled'
+
+/** A pre-signed sale this wallet listed. */
+export interface RgbInstantOffer {
+  /** The seller's outpoint, `txid:vout`. */
+  offerId: string
+  assetId: string
+  amount: string
+  priceSats: string
+  stage: RgbInstantOfferStage
+  /** UTC unix seconds. */
+  createdAt: number
+  /** The confirmed TX that spent the offer's output (sale or cancel). */
+  txid?: string
+  listing: RgbInstantOfferPackage
+}
+
+/** What the page displayed, checked against the listing. */
+export interface RgbInstantOfferTerms {
+  assetId: string
+  amount: string | number
+  priceSats: string | number
+}
+
+export interface RgbInstantOfferBuyParams {
+  listing: RgbInstantOfferListing
+  offer: RgbInstantOfferTerms
+  /** Refuse when the purchase costs the wallet more (own inputs - own outputs), in sats. */
+  maxBtcSpend?: number
+  /** A market fee output after the seal, at most 5% of the price. */
+  marketFee?: { address: string; sats: number }
+  /** sat/vB; the wallet's estimate when omitted. */
+  feeRate?: number
+  signal?: AbortSignal
+}
+
+/** A begun purchase, waiting for the user's approval. */
+export interface RgbInstantOfferPurchase {
+  /** Pass to complete or abort; the TXID of the purchase. */
+  purchaseId: string
+  assetId: string
+  amount: string
+  priceSats: string
+  feeSats: number
+  marketFeeSats: number
+  /** This wallet's inputs minus its outputs (price + fees). */
+  netSpendSats: number
+  /** Seller payout address. */
+  payoutAddress: string
+  sellerOutpoint: string
+  /** Bought tokens settle after this many confirmations. */
+  minConfirmations: number
+}
+
+/**
+ * Pre-signed RGB sales (RGB-L1 wasm, NIA only): list an output holding exactly
+ * the amount for sale, and buy another wallet's listing with this wallet's coins.
+ * Needs the instant-offer bindings of our rgb-lib-wasm build; NOT_SUPPORTED otherwise.
+ */
+export interface IRgbInstantOfferOperations {
+  /**
+   * Spendable amount of `assetId` and the outputs that hold it alone and can be
+   * listed at once (settled, not already listed).
+   */
+  getInstantOfferCapacity(params: { assetId: string }): Promise<{
+    spendable: string
+    ready: Array<{ outpoint: string; amount: string }>
+  }>
+  /**
+   * Move `amount` of `assetId` alone onto a new output of this wallet (an asset
+   * send to its own witness receive). List it once the move settles.
+   */
+  prepareInstantOfferOutput(params: {
+    assetId: string
+    amount: string | number
+    feeRate?: number
+    signal?: AbortSignal
+  }): Promise<{ txid: string; recipientId: string }>
+  /**
+   * Sign a sale of `amount` of `assetId` for `priceSats`, paid to a new address of
+   * this wallet. Takes `outpoint`, or the first ready output holding exactly `amount`.
+   */
+  createInstantOffer(params: {
+    assetId: string
+    amount: string | number
+    priceSats: string | number
+    outpoint?: string
+  }): Promise<RgbInstantOffer>
+  getInstantOffer(offerId: string): Promise<RgbInstantOffer | null>
+  /** Newest first. */
+  listInstantOffers(): Promise<RgbInstantOffer[]>
+  /**
+   * Cancel by moving the tokens back to this wallet. Until that TX confirms a
+   * buyer can still take the offer at its price.
+   */
+  cancelInstantOffer(params: { offerId: string; feeRate?: number; signal?: AbortSignal }): Promise<{ txid: string }>
+  /** Settle offers whose output a confirmed TX spent; returns the ones that changed. */
+  syncInstantOffers(): Promise<RgbInstantOffer[]>
+  /**
+   * Run every buyer check and build the purchase; nothing is signed or broadcast.
+   * Fails with OFFER_INVALID, OFFER_UNAVAILABLE or SPEND_LIMIT_EXCEEDED.
+   */
+  beginInstantOfferPurchase(params: RgbInstantOfferBuyParams): Promise<RgbInstantOfferPurchase>
+  /**
+   * Sign the begun purchase, stage the receive, and broadcast it unless
+   * `broadcast` is false (then the signed PSBT is returned for the market).
+   */
+  completeInstantOfferPurchase(params: { purchaseId: string; broadcast?: boolean }): Promise<{
+    txid: string
+    signedPsbt?: string
+  }>
+  /** Drop a begun purchase the user declined (fails its pending receive). */
+  abortInstantOfferPurchase(purchaseId: string): Promise<void>
+}
+
+/**
  * Wallet-state backup (RGB-L1 wasm). RGB allocations/consignments cannot be
  * rebuilt from the seed, so state is backed up after every settled transfer.
  * `backup`/`restoreBackup` produce a local encrypted artifact; the `vss*` methods
@@ -508,6 +666,7 @@ export type IProtocolAdapter = ICoreProtocolAdapter &
   Partial<ISimplicityOperations> &
   Partial<IRgbOperations> &
   Partial<IRgbHtlcOperations> &
+  Partial<IRgbInstantOfferOperations> &
   Partial<IRgbMintOperations> &
   Partial<IRgbPreviewOperations> &
   Partial<IBackupOperations> &
@@ -564,6 +723,9 @@ export function asSimplicityOperations(a: IProtocolAdapter): ISimplicityOperatio
 }
 export function asRgbHtlcOperations(a: IProtocolAdapter): IRgbHtlcOperations | null {
   return isFn(a.acceptRgbHtlcLock) && isFn(a.prepareRgbHtlcSpend) ? (a as IRgbHtlcOperations) : null
+}
+export function asRgbInstantOfferOperations(a: IProtocolAdapter): IRgbInstantOfferOperations | null {
+  return isFn(a.createInstantOffer) && isFn(a.beginInstantOfferPurchase) ? (a as IRgbInstantOfferOperations) : null
 }
 export function asRgbMintOperations(a: IProtocolAdapter): IRgbMintOperations | null {
   return isFn(a.getReceivedMint) ? (a as IRgbMintOperations) : null
