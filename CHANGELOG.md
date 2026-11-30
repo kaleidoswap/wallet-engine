@@ -7,6 +7,17 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+### Added
+
+- RGB-L1 (wasm): instant offers, pre-signed RGB sales, as the optional
+  `IRgbInstantOfferOperations` group (`asRgbInstantOfferOperations`). A seller
+  lists an output holding exactly the amount of one NIA asset, cancels it by
+  moving the tokens back, and sold offers settle on refresh. A buyer's purchase
+  is begun (every listing check, the spend limit and the market fee cap run
+  here), then completed or aborted; only the PSBT the adapter built is signed.
+  The methods exist only on an rgb-lib-wasm build with the instant-offer
+  bindings (`@kaleidorg/rgb-lib-wasm` 1.0.0-ks.5 and later).
+
 ## [1.0.0-beta.96] - 2026-11-29
 
 ### Changed
