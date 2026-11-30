@@ -1244,6 +1244,23 @@ export class RgbLibWasmAdapter
     const consignment = base64ToBytes(listing.consignment)
     const amount = Number(listing.amount)
     if (!Number.isSafeInteger(amount)) throw new ProtocolError('Amount too large', 'RGB_L1', 'INVALID_PARAMS')
+    // The template must move exactly the displayed amount of the displayed asset
+    // before the asset is imported; the purchase TX is checked again when built.
+    const mod = this.wasmModule
+    if (typeof mod?.checkPresignedConsignment !== 'function' || typeof mod?.psbtUnsignedTxHex !== 'function') {
+      throw instantOffersUnsupported()
+    }
+    try {
+      mod.checkPresignedConsignment(
+        consignment,
+        mod.psbtUnsignedTxHex(listing.psbt),
+        listing.assetId,
+        listing.amount,
+        this.rgbNetwork,
+      )
+    } catch (e) {
+      throw instantOfferError(e)
+    }
     try {
       await this.account.saveNewAsset(this.online, consignment, listing.templateTxid)
     } catch (e) {

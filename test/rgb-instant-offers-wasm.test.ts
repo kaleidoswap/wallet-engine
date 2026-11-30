@@ -15,6 +15,12 @@ const PAYOUT_ADDRESS = Address(REGTEST).encode(OutScript.decode(hex.decode(PAYOU
 const FEE_SCRIPT = '5120' + 'c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5'
 const FEE_ADDRESS = Address(REGTEST).encode(OutScript.decode(hex.decode(FEE_SCRIPT)))
 
+const checkConsignment = vi.fn()
+const WASM = {
+  psbtUnsignedTxHex: () => 'TEMPLATE_HEX',
+  checkPresignedConsignment: (...a: any[]) => checkConsignment(...a),
+}
+
 function connected(account: Record<string, any>) {
   const adapter = new RgbLibWasmAdapter()
   Object.assign(adapter as any, {
@@ -24,7 +30,7 @@ function connected(account: Record<string, any>) {
     network: 'regtest',
     rgbNetwork: 'Regtest',
     transportEndpoints: ['rpcs://proxy.example/json-rpc'],
-    wasmModule: {},
+    wasmModule: WASM,
   })
   return adapter
 }
@@ -210,6 +216,8 @@ describe('RgbLibWasmAdapter instant offers', () => {
       payoutAddress: PAYOUT_ADDRESS,
       minConfirmations: 3,
     })
+    expect(checkConsignment).toHaveBeenLastCalledWith(new Uint8Array([0, 1, 2]), 'TEMPLATE_HEX', ASSET, '300', 'Regtest')
+    expect(calls.findIndex((c) => c[0] === 'save')).toBeGreaterThan(-1)
     const begin = calls.find((c) => c[0] === 'begin')
     expect(begin.slice(2, 8)).toEqual(['cHNidP8=', new Uint8Array([0, 1, 2]), ASSET, '300', 'wvout:buyer', 2n])
     expect(begin[8]).toEqual([{ script: FEE_SCRIPT, sats: 1000 }])
@@ -248,6 +256,18 @@ describe('RgbLibWasmAdapter instant offers', () => {
       adapter.beginInstantOfferPurchase({ listing: LISTING, offer: TERMS, maxBtcSpend: 20000 }),
     ).rejects.toMatchObject({ code: 'SPEND_LIMIT_EXCEEDED' })
     expect(calls.find((c) => c[0] === 'fail')?.[2]).toBe(7)
+  })
+
+  it('refuses a listing that moves another asset or amount before importing it', async () => {
+    const calls: any[] = []
+    const adapter = connected(buyerAccount(calls))
+    checkConsignment.mockImplementationOnce(() => {
+      throw new Error('Invalid pre-signed listing: the seal gets 299 of the asset, not 300')
+    })
+    await expect(adapter.beginInstantOfferPurchase({ listing: LISTING, offer: TERMS })).rejects.toMatchObject({
+      code: 'OFFER_INVALID',
+    })
+    expect(calls.some((c) => c[0] === 'save' || c[0] === 'receive')).toBe(false)
   })
 
   it('caps the market fee at 5% of the price', async () => {
