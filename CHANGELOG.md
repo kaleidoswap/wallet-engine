@@ -7,6 +7,15 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+### Added
+
+- RGB UDA and CFA (collectible) assets: both RGB adapters list them, tagged
+  with `metadata.schema`, the UDA token (media and attachments by digest) and
+  the CFA media. RGB-L1 (wasm) issues them with `issueAssetUda` /
+  `issueAssetCfa`, sends and receives a UDA as a non-fungible assignment, and
+  returns stored media bytes with `getAssetMedia`. All of it is feature-detected
+  on the rgb-lib-wasm build.
+
 ## [1.0.0-beta.99] - 2026-12-01
 
 ### Fixed

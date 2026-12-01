@@ -26,7 +26,7 @@ import { PROTOCOL_OPERATIONS } from '../../capabilities/operations'
 import { loadWdkModule } from './moduleLoader'
 import { decodeBolt11, decodeBolt11Invoice, isBolt11 } from '../../lib/bolt11'
 import { assertSafeToSign } from '../../lib/ln-message-sign'
-import { mapRgbStatus, rgbBtcAsset, rgbNiaAsset, rgbAssetBalance, RLN_PROFILE } from './RgbCore'
+import { mapRgbStatus, rgbBtcAsset, rgbNiaAsset, rgbAssetBalance, rgbListedAssets, rgbListedAsset, RLN_PROFILE } from './RgbCore'
 import { BaseWdkAdapter } from './BaseWdkAdapter'
 import { KaleidoswapSwap, type SwapQuoteRequest } from '../../swap/KaleidoswapSwap'
 import { resolveWalletSeed } from '../../lib/wallet-seed'
@@ -208,17 +208,14 @@ export class RlnWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter {
     const { total } = await this.getBtcBalance()
     const out: UnifiedAsset[] = [rgbBtcAsset(total, RLN_PROFILE)]
 
-    // Fungible RGB schemas: NIA (USDT/XAUT) + IFA. rgbNiaAsset is a generic
-    // fungible mapper so it covers both. Older nodes' rgb-lib rejects IFA as a
-    // filter value, so fall back to NIA only.
+    // Older nodes' rgb-lib rejects IFA as a filter value, so retry without it.
     let res: any
     try {
-      res = await this.account.listAssets(['Nia', 'Ifa'])
+      res = await this.account.listAssets(['Nia', 'Ifa', 'Uda', 'Cfa'])
     } catch {
-      res = await this.account.listAssets(['Nia'])
+      res = await this.account.listAssets(['Nia', 'Uda', 'Cfa'])
     }
-    const fungibles: any[] = [...(res?.nia ?? []), ...(res?.ifa ?? [])]
-    for (const a of fungibles) out.push(rgbNiaAsset(a, RLN_PROFILE))
+    for (const { raw, schema } of rgbListedAssets(res)) out.push(rgbListedAsset(raw, schema, RLN_PROFILE))
     return out
   }
 
