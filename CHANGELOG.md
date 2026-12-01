@@ -7,6 +7,8 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+## [1.0.0-beta.101] - 2026-12-01
+
 ### Fixed
 
 - RGB-L1 (wasm): sending a UDA with the amount assignment a send form passes
