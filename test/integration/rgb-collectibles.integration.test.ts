@@ -93,6 +93,7 @@ describe.skipIf(!ENABLED)(`RGB-L1 collectibles on ${NETWORK} (Alice issues, Bob 
   let cfaId = ''
   let udaToken: any
   let cfaMedia: any
+  let sent = false
 
   beforeAll(async () => {
     unavailable = await liveSetup(`RGB-L1 collectibles ${NETWORK}`, async () => {
@@ -144,8 +145,9 @@ describe.skipIf(!ENABLED)(`RGB-L1 collectibles on ${NETWORK} (Alice issues, Bob 
   }, 5 * MINUTES)
 
   it('sends the UDA and part of the CFA to blinded invoices of Bob', async () => {
-    const udaInvoice = await bob.createRgbInvoice({ assetId: udaId, assignment: { type: 'NonFungible' } })
-    const cfaInvoice = await bob.createRgbInvoice({ assetId: cfaId, amount: CFA_SENT })
+    // Bob does not know either asset yet: rgb-lib only names an asset in an invoice it holds.
+    const udaInvoice = await bob.createRgbInvoice({})
+    const cfaInvoice = await bob.createRgbInvoice({ amount: CFA_SENT })
     await expect(alice.sendAsset({ token: udaId, invoice: udaInvoice.invoice, amount: 2 } as any)).rejects.toThrow(
       'single token',
     )
@@ -154,9 +156,11 @@ describe.skipIf(!ENABLED)(`RGB-L1 collectibles on ${NETWORK} (Alice issues, Bob 
     log('sent', { uda: udaSend, cfa: cfaSend })
     expect(udaSend?.txid).toBeTruthy()
     expect(cfaSend?.txid).toBeTruthy()
+    sent = true
   }, 10 * MINUTES)
 
   it('Bob settles both and holds the same media the issuer committed to', async () => {
+    expect(sent, 'the send step failed').toBe(true)
     const settled = await waitFor('bob collectibles settled', 60, async () => {
       await Promise.all([alice.refreshBalances(), bob.refreshBalances()])
       const [u, c] = [await bob.getAssetBalance(udaId), await bob.getAssetBalance(cfaId)]
@@ -177,6 +181,7 @@ describe.skipIf(!ENABLED)(`RGB-L1 collectibles on ${NETWORK} (Alice issues, Bob 
   }, 65 * MINUTES)
 
   it('Alice no longer holds the UDA and keeps the CFA change', async () => {
+    expect(sent, 'the send step failed').toBe(true)
     await alice.refreshBalances()
     const [u, c] = [await alice.getAssetBalance(udaId), await alice.getAssetBalance(cfaId)]
     log('alice after', { u, c })
