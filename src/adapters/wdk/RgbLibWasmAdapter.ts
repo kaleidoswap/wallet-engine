@@ -759,6 +759,13 @@ export class RgbLibWasmAdapter
     return asset
   }
 
+  /** rgb-lib's metadata omits a contract's media; its asset listing carries it. */
+  private async listedAssetMedia(assetId: string) {
+    const listed = rgbListedAssets(await this.account.listAssets([]))
+    const raw = listed.find(({ raw }) => normalizeAsset(raw).asset_id === assetId)?.raw
+    return rgbMediaRef(raw?.media)
+  }
+
   /** The schema of a known asset, or null when the wallet cannot tell. */
   private async assetSchema(assetId: string): Promise<RgbAssetSchema | null> {
     try {
@@ -1833,7 +1840,7 @@ export class RgbLibWasmAdapter
       known_circulating_supply: meta?.knownCirculatingSupply ?? meta?.known_circulating_supply,
       timestamp: meta?.timestamp,
       details: meta?.details ?? null,
-      media: rgbMediaRef(meta?.media),
+      media: rgbMediaRef(meta?.media) ?? (await this.listedAssetMedia(assetId)),
       token: rgbUdaToken(meta?.token),
     }
   }

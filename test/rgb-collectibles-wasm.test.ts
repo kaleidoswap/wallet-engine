@@ -167,3 +167,18 @@ describe('RGB collectibles (UDA/CFA)', () => {
     expect(await connected({}).getAssetMedia('ab')).toBeNull()
   })
 })
+
+describe('RGB collectible metadata', () => {
+  it('takes a CFA media from the listing when the metadata has none', async () => {
+    const adapter = new RgbLibWasmAdapter()
+    Object.assign(adapter as any, {
+      connected: true,
+      account: {
+        getAssetMetadata: async () => ({ assetSchema: 'Cfa', name: 'Cards', precision: 0 }),
+        listAssets: async () => ({ cfa: [CFA] }),
+      },
+    })
+    const meta = await adapter.getAssetMetadata('rgb:CFA')
+    expect(meta.media).toEqual({ digest: 'ef'.repeat(32), mime: 'image/jpeg' })
+  })
+})
