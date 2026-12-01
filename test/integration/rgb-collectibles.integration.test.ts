@@ -75,7 +75,9 @@ async function waitFor<T>(label: string, minutes: number, poll: () => Promise<T 
 }
 
 async function colorableOutputs(wallet: RgbLibWasmAdapter, label: string): Promise<void> {
-  await wallet.createRgbUtxos({ num: 4, size: 1000, upTo: true })
+  await wallet.createRgbUtxos({ num: 4, size: 1000, upTo: true }).catch((e) => {
+    if (!/Allocations already available/.test(String(e?.message ?? e))) throw e
+  })
   await waitFor(`${label} colorable outputs confirmed`, 40, async () => {
     await wallet.refreshBalances()
     return (await wallet.getBtcBalance()).unconfirmed === 0 ? true : undefined
