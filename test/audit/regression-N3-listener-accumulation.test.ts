@@ -62,6 +62,7 @@ vi.mock('@arkade-os/sdk', () => {
     IndexedDBContractRepository: FakeRepo,
     VtxoManager: class {},
     EsploraProvider: class {},
+    RestOperatorProvider: class {},
     RestDelegateProvider: class {
       constructor(_url: string) {}
     },
