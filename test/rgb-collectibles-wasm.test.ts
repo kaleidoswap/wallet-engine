@@ -152,6 +152,22 @@ describe('RGB collectibles (UDA/CFA)', () => {
     )
     await adapter.sendAsset({ token: 'rgb:UDA', recipient: 'rgb:UDA/blinded', amount: 1 })
     expect(seen.map['rgb:UDA'][0].assignment).toBe('NonFungible')
+    // the generic amount assignment a send form passes
+    await adapter.sendAsset({
+      token: 'rgb:UDA',
+      recipient: 'rgb:UDA/blinded',
+      amount: 1,
+      assignment: { type: 'Fungible', value: 1 },
+    })
+    expect(seen.map['rgb:UDA'][0].assignment).toBe('NonFungible')
+    await expect(
+      adapter.sendAsset({
+        token: 'rgb:UDA',
+        recipient: 'rgb:UDA/blinded',
+        amount: 1,
+        assignment: { type: 'InflationRight', value: 1 },
+      }),
+    ).rejects.toThrow('Unsupported RGB-L1 assignment type')
   })
 
   it('asks for a NonFungible assignment when receiving a known UDA', async () => {

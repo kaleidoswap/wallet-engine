@@ -2050,8 +2050,9 @@ function toRgbLibAssignment(
   amount: number,
   nonFungible = false,
 ): { Fungible: number } | 'NonFungible' {
-  const expected = nonFungible ? 'NonFungible' : 'Fungible'
-  if (assignment?.type && assignment.type !== expected) {
+  // Hosts send a UDA as an amount of 1 without knowing its schema; the amount is checked by the caller.
+  const accepted = nonFungible ? ['NonFungible', 'Fungible'] : ['Fungible']
+  if (assignment?.type && !accepted.includes(assignment.type)) {
     throw new ProtocolError(`Unsupported RGB-L1 assignment type: ${assignment.type}`, 'RGB_L1', 'INVALID_REQUEST')
   }
   return nonFungible ? 'NonFungible' : { Fungible: Math.round(amount) }

@@ -7,6 +7,12 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+### Fixed
+
+- RGB-L1 (wasm): sending a UDA with the amount assignment a send form passes
+  (`{ type: 'Fungible', value: 1 }`) was refused; it is now sent as the
+  non-fungible assignment.
+
 ## [1.0.0-beta.100] - 2026-12-01
 
 ### Added
