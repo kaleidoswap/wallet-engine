@@ -328,6 +328,135 @@ async function runB() {
   log(`DONE B: https://mempool.space/signet/tx/${txid}`)
 }
 
+
+// --- Masked: the same seven steps, its own calls -------------------------------
+
+const masked = () => {
+  const m = (window as any).masked
+  if (typeof m?.rgb?.p2pBuyPrepare !== 'function') throw new Error('Masked 2.31+ with p2p swaps is not installed')
+  return m
+}
+let mkAddress = ''
+const MK_NET = 'Signet'
+
+async function mkConnect() {
+  const m = masked()
+  try {
+    await m.switchNetwork?.('testnet')
+  } catch (e) {
+    log('Masked switchNetwork:', String(e))
+  }
+  ;[mkAddress] = await m.requestAccounts()
+  $('mk-info').textContent = `Masked ${mkAddress}`
+  return { address: mkAddress, network: await m.getNetwork?.() }
+}
+
+function mkOffer(t: ReturnType<typeof terms>, tag: string) {
+  const offerId = `ks-test-${tag}-${Date.now().toString(36)}`
+  return { offerId, offer: { offerId, assetId: t.assetId, amount: String(t.amount), priceSats: String(t.priceSats) }, network: MK_NET }
+}
+
+// C: KaleidoSwap sells, Masked buys (Masked builds the draft from its coins)
+async function runC() {
+  const a = wallet()
+  const m = masked()
+  const t = terms()
+  const base = mkOffer(t, 'c')
+  const listing = await step('1 list (KaleidoSwap)', () => a.p2pListable(t))
+  const buy: any = await step('2 p2pBuyPrepare (Masked)', () =>
+    m.rgb.p2pBuyPrepare({
+      ...base,
+      seller: {
+        sealTxid: listing.sealTxid,
+        sealVout: listing.sealVout,
+        sealSatoshis: listing.sealSatoshis,
+        sealScriptPubKey: listing.sealScriptPubKey,
+        address: listing.sellerAddress,
+      },
+      partial: t.partial,
+      sealAmount: Number(listing.sealAmount),
+    }),
+  )
+  const sale = await step('3a colour (KaleidoSwap)', () =>
+    a.beginP2pSale({
+      ...t,
+      sealOutpoint: `${listing.sealTxid}:${listing.sealVout}`,
+      payoutAddress: listing.sellerAddress,
+      invoice: buy.invoice,
+      draftPsbt: buy.draftPsbtHex,
+    }),
+  )
+  const published = await step('3b sign + publish (KaleidoSwap)', () => a.publishP2pSale(sale.txid))
+  const signed: any = await step('4 p2pBuySign (Masked)', () =>
+    poll('Masked to hold the transfer', async () => {
+      try {
+        return await m.rgb.p2pBuySign({ ...base, coloredPsbtHex: published.colouredPsbtHex, txid: sale.txid })
+      } catch (e: any) {
+        if (/not.*(arrived|received|yet)|waiting|pending/i.test(String(e?.message))) return null
+        throw e
+      }
+    }, 20, 10000),
+  )
+  const commit = await step('5 commit (KaleidoSwap)', () =>
+    a.commitP2pSale({ txid: sale.txid, buyerSignedPsbt: signed.buyerSignedPsbt }),
+  )
+  await step('6 p2pBuyAccept (Masked)', () => m.rgb.p2pBuyAccept({ ...base, commitment: commit.commitment }))
+  const done = await step('7 finish (KaleidoSwap)', () =>
+    poll('the swap to go out', async () => {
+      const s = await a.finishP2pSale(sale.txid)
+      return s.stage === 'done' ? s : null
+    }, 24, 10000),
+  )
+  log(`DONE C: https://mempool.space/signet/tx/${done.txid}`)
+}
+
+// D: Masked sells, KaleidoSwap buys (our wallet builds the draft)
+async function runD() {
+  const a = wallet()
+  const m = masked()
+  const t = terms()
+  const base = mkOffer(t, 'd')
+  const listing: any = await step('1 p2pListable (Masked)', () => m.rgb.p2pListable({ ...base, partial: t.partial }))
+  const buy = await step('2 invoice + draft (KaleidoSwap)', () =>
+    a.beginP2pBuy({
+      ...t,
+      seller: { sealTxid: listing.sealTxid, sealVout: listing.sealVout, address: listing.sellerAddress },
+      sealAmount: listing.sealAmount,
+      maxBtcSpend: t.priceSats + Number(listing.sealSatoshis) + 5000,
+    }),
+  )
+  const sale: any = await step('3 p2pSaleSign (Masked)', () =>
+    m.rgb.p2pSaleSign({ ...base, invoice: buy.invoice, draftPsbtHex: buy.draftPsbtHex }),
+  )
+  const signed = await step('4 sign (KaleidoSwap)', () =>
+    poll('our wallet to receive the transfer', async () => {
+      try {
+        return await a.signP2pBuy({ recipientId: buy.recipientId, colouredPsbt: sale.coloredPsbtHex })
+      } catch (e: any) {
+        if (e?.code === 'NOT_READY') return null
+        throw e
+      }
+    }, 30, 10000),
+  )
+  const commit: any = await step('5 p2pSaleCommit (Masked)', () =>
+    m.rgb.p2pSaleCommit({ ...base, buyerSignedPsbtHex: signed.buyerSignedPsbtHex }),
+  )
+  log(`  hash check: ours ${signed.buyerSignedPsbtHash} / Masked ${commit.buyerSignedPsbtHash}`)
+  await step('6 accept (KaleidoSwap)', () => a.acceptP2pBuy({ recipientId: buy.recipientId, commitment: commit.commitment }))
+  const fin: any = await step('7 p2pSaleFinish (Masked)', () =>
+    poll('Masked to finish', async () => {
+      try {
+        return await m.rgb.p2pSaleFinish(base)
+      } catch (e: any) {
+        if (/not.*(yet|accepted)|waiting/i.test(String(e?.message))) return null
+        throw e
+      }
+    }, 18, 10000),
+  )
+  await step('7b settle (KaleidoSwap)', () => a.refreshBalances())
+  log(`DONE D: https://mempool.space/signet/tx/${fin?.txid ?? signed.txid}`)
+}
+
 // --- Wiring --------------------------------------------------------------------
 
 button('ks-connect', () => step('connect KaleidoSwap', ksConnect))
@@ -341,6 +470,14 @@ button('ks-issue', () =>
     ;($('t-asset') as HTMLInputElement).value = asset.id ?? asset.assetId ?? ''
     return asset
   }),
+)
+button('ks-btc-send', () =>
+  step('send BTC', () =>
+    wallet().sendBtcOnchain({
+      address: ($('ks-btc-to') as HTMLInputElement).value.trim(),
+      amount: Number(($('ks-btc-amount') as HTMLInputElement).value),
+    } as any),
+  ),
 )
 button('ks-reset', async () => {
   if (confirm('Forget the test wallet mnemonic in this browser? Funds on it become unreachable.')) {
@@ -358,6 +495,17 @@ button('us-fund', () =>
     return wallet().sendAsset({ token: t.assetId, recipient: inv.invoice, invoice: inv.invoice, amount } as any)
   }),
 )
+button('mk-connect', () => step('connect Masked', mkConnect))
+button('mk-fund', () =>
+  step('send to Masked', async () => {
+    const t = terms()
+    const amount = Number(($('mk-fund-amount') as HTMLInputElement).value)
+    const inv: any = await masked().rgb.requestInvoice({ assetId: t.assetId, baseUnits: String(amount) })
+    return wallet().sendAsset({ token: t.assetId, recipient: inv.invoice, invoice: inv.invoice, amount } as any)
+  }),
+)
+button('c-run', runC)
+button('d-run', runD)
 button('a-run', runA)
 button('b-run', runB)
 ;($('t-stop') as HTMLButtonElement).addEventListener('click', () => {

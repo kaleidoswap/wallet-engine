@@ -28,6 +28,9 @@ wallet engine running in this page and the UniSat extension in this browser. Pub
   <label>Ticker <input id="ks-ticker" value="KSWP" /></label>
   <label>Supply <input id="ks-supply" value="1000" /></label>
   <button id="ks-issue">Issue NIA</button>
+  <br /><label>Send BTC to <input id="ks-btc-to" class="wide" /></label>
+  <label>sats <input id="ks-btc-amount" value="40000" /></label>
+  <button id="ks-btc-send">Send BTC</button>
   <button id="ks-reset" class="muted">Forget this test wallet</button>
 </fieldset>
 
@@ -39,6 +42,13 @@ wallet engine running in this page and the UniSat extension in this browser. Pub
   <button id="us-fund">Send asset from KaleidoSwap to UniSat</button>
 </fieldset>
 
+<fieldset><legend>Masked (extension)</legend>
+  <div id="mk-info">not connected</div>
+  <button id="mk-connect">Connect</button>
+  <label>Send to Masked: amount <input id="mk-fund-amount" value="300" /></label>
+  <button id="mk-fund">Send asset from KaleidoSwap to Masked</button>
+</fieldset>
+
 <fieldset><legend>Trade</legend>
   <label>Asset ID <input id="t-asset" class="wide" /></label><br />
   <label>Amount <input id="t-amount" value="300" /></label>
@@ -47,6 +57,8 @@ wallet engine running in this page and the UniSat extension in this browser. Pub
   <div>
     <button id="a-run">A: KaleidoSwap sells → UniSat buys</button>
     <button id="b-run">B: UniSat sells → KaleidoSwap buys</button>
+    <button id="c-run">C: KaleidoSwap sells → Masked buys</button>
+    <button id="d-run">D: Masked sells → KaleidoSwap buys</button>
     <button id="t-stop">Stop after this step</button>
   </div>
 </fieldset>
