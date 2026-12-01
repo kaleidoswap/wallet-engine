@@ -7,6 +7,8 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+## [1.0.0-beta.100] - 2026-12-01
+
 ### Added
 
 - RGB UDA and CFA (collectible) assets: both RGB adapters list them, tagged
