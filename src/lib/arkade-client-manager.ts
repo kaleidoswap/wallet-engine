@@ -18,6 +18,7 @@ import {
   Wallet,
   SingleKey,
   EsploraProvider,
+  RestOperatorProvider,
   MnemonicIdentity,
   IndexedDBWalletRepository,
   IndexedDBContractRepository,
@@ -205,9 +206,9 @@ class ArkadeClientManager {
 
       const walletConfig: WalletConfig = {
         identity,
-        // 0.5 collapses the server/esplora URL fields into providers: the
-        // operator rides `service`, the chain read rides `onchainProvider`.
-        service: { operatorUrl: config.arkServerUrl },
+        // The SDK rejects `service` alongside any explicit provider; the
+        // indexer is derived from the operator provider's URL.
+        operatorProvider: new RestOperatorProvider(config.arkServerUrl),
         onchainProvider: new EsploraProvider(config.esploraUrl),
         storage: {
           walletRepository: (this.platformProviders.createWalletRepository?.(dbName) ??
