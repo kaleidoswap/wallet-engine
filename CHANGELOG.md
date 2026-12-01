@@ -14,7 +14,7 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
   the CFA media. RGB-L1 (wasm) issues them with `issueAssetUda` /
   `issueAssetCfa`, sends and receives a UDA as a non-fungible assignment, and
   returns stored media bytes with `getAssetMedia`. All of it is feature-detected
-  on the rgb-lib-wasm build.
+  on the rgb-lib-wasm build; RGB-L1 needs `@kaleidorg/rgb-lib-wasm` 1.0.0-ks.8.
 
 ## [1.0.0-beta.99] - 2026-12-01
 
