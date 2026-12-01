@@ -7,6 +7,14 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+## [1.0.0-beta.99] - 2026-12-01
+
+### Fixed
+
+- Arkade: connecting failed on every attempt since 1.0.0-beta.95 with
+  "Pass either `service` or `operatorProvider`/`indexerProvider`/`onchainProvider`,
+  not both". The wallet is now built with an explicit operator provider.
+
 ## [1.0.0-beta.98] - 2026-11-30
 
 ### Added
