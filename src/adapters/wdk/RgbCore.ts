@@ -155,3 +155,87 @@ function toFiniteNumber(value: number | string | bigint | null | undefined): num
   const n = Number(value ?? 0)
   return Number.isFinite(n) ? n : 0
 }
+
+export type RgbAssetSchema = 'Nia' | 'Ifa' | 'Bfa' | 'Uda' | 'Cfa'
+
+/** A media file an RGB contract commits to, by digest; hosts fetch the bytes separately. */
+export interface RgbMediaRef {
+  digest: string
+  mime: string
+}
+
+/** The single token of a UDA (collectible). */
+export interface RgbUdaToken {
+  index: number
+  ticker: string | null
+  name: string | null
+  details: string | null
+  embeddedMedia: boolean
+  media: RgbMediaRef | null
+  attachments: Record<number, RgbMediaRef>
+  reserves: boolean
+}
+
+/** The per-schema lists of an rgb-lib/RLN `listAssets`, each tagged with its schema. */
+export function rgbListedAssets(res: any): Array<{ raw: any; schema: RgbAssetSchema }> {
+  if (Array.isArray(res)) return res.map((raw) => ({ raw, schema: 'Nia' as const }))
+  const lists: Array<[RgbAssetSchema, unknown]> = [
+    ['Nia', res?.nia],
+    ['Ifa', res?.ifa],
+    ['Bfa', res?.bfa],
+    ['Uda', res?.uda],
+    ['Cfa', res?.cfa],
+  ]
+  return lists.flatMap(([schema, list]) => (Array.isArray(list) ? list.map((raw) => ({ raw, schema })) : []))
+}
+
+export function rgbMediaRef(raw: any): RgbMediaRef | null {
+  const digest = raw?.digest
+  if (typeof digest !== 'string' || !digest) return null
+  return { digest, mime: typeof raw?.mime === 'string' ? raw.mime : 'application/octet-stream' }
+}
+
+export function rgbUdaToken(raw: any): RgbUdaToken | null {
+  if (!raw || typeof raw !== 'object') return null
+  const attachments: Record<number, RgbMediaRef> = {}
+  const rawAttachments = raw.attachments instanceof Map ? Object.fromEntries(raw.attachments) : raw.attachments
+  for (const [k, v] of Object.entries(rawAttachments ?? {})) {
+    const ref = rgbMediaRef(v)
+    if (ref && Number.isInteger(Number(k))) attachments[Number(k)] = ref
+  }
+  const str = (v: unknown) => (typeof v === 'string' && v ? v : null)
+  return {
+    index: Number(raw.index ?? 0),
+    ticker: str(raw.ticker),
+    name: str(raw.name),
+    details: str(raw.details),
+    embeddedMedia: Boolean(raw.embeddedMedia ?? raw.embedded_media),
+    media: rgbMediaRef(raw.media),
+    attachments,
+    reserves: Boolean(raw.reserves),
+  }
+}
+
+/**
+ * Map a listed RGB asset of any schema. A UDA is one indivisible token, so its
+ * ticker falls back to the token's and its precision is the contract's (0 in practice).
+ */
+export function rgbListedAsset(
+  raw: any,
+  schema: RgbAssetSchema,
+  profile: RgbProfile,
+  normalize: (a: any) => Parameters<typeof rgbNiaAsset>[0] = (a) => a,
+): UnifiedAsset {
+  const token = schema === 'Uda' ? rgbUdaToken(raw?.token) : null
+  const base = normalize(raw)
+  const asset = rgbNiaAsset({ ...base, ticker: base.ticker ?? token?.ticker ?? undefined }, profile)
+  const metadata: Record<string, unknown> = { schema }
+  const details = typeof raw?.details === 'string' && raw.details ? raw.details : null
+  if (details) metadata.details = details
+  const media = rgbMediaRef(raw?.media)
+  if (media) metadata.media = media
+  if (token) metadata.token = token
+  if (schema === 'Uda' || schema === 'Cfa') metadata.collectible = true
+  asset.metadata = metadata
+  return asset
+}

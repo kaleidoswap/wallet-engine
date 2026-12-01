@@ -48,8 +48,17 @@ import {
 import { getCapabilities } from '../../capabilities'
 import { PROTOCOL_OPERATIONS } from '../../capabilities/operations'
 import { loadWdkModule } from './moduleLoader'
-import { rgbBtcAsset, rgbNiaAsset, rgbAssetBalance, RGB_L1_PROFILE } from './RgbCore'
-import type { RgbBalanceLike } from './RgbCore'
+import {
+  rgbBtcAsset,
+  rgbNiaAsset,
+  rgbAssetBalance,
+  rgbListedAssets,
+  rgbListedAsset,
+  rgbMediaRef,
+  rgbUdaToken,
+  RGB_L1_PROFILE,
+} from './RgbCore'
+import type { RgbAssetSchema, RgbBalanceLike } from './RgbCore'
 import { BaseWdkAdapter } from './BaseWdkAdapter'
 import { defaultRgbFeeRate } from '../../lib/rgb-fee-policy'
 import { applyTransactionFilter } from '../../lib/transaction-filter'
@@ -105,9 +114,15 @@ export interface RgbEvmChain {
   maxMintLockBlocks: number
 }
 
-/** The fungible asset lists of rgb-lib's `listAssets`, or its array form. */
-function fungibleAssets(res: any): any[] {
-  return Array.isArray(res) ? res : [...(res?.nia ?? []), ...(res?.ifa ?? []), ...(res?.bfa ?? [])]
+/** A media file passed to UDA/CFA issuance: the bytes and their MIME type. */
+export interface RgbMediaInput {
+  bytes: Uint8Array
+  mime: string
+}
+
+/** The asset records of rgb-lib's `listAssets`, every schema. */
+function listedAssets(res: any): any[] {
+  return rgbListedAssets(res).map((a) => a.raw)
 }
 
 /** Map the engine network string → rgb-lib's network enum casing. */
@@ -376,8 +391,11 @@ export class RgbLibWasmAdapter
       databaseType: 'Sqlite', // the enum value the wasm build accepts; IndexedDB is the actual backing
       maxAllocationsPerUtxo: cfg.maxAllocationsPerUtxo ?? 5,
       // rgb-lib rejects the IFA and BFA schemas on mainnet (CannotUseSchemaOnMainnet),
-      // which makes WasmWallet.create throw.
-      supportedSchemas: rgbNetwork === 'Mainnet' ? ['Nia'] : ['Nia', 'Ifa', 'Bfa'],
+      // which makes WasmWallet.create throw; builds without UDA/CFA reject those names.
+      supportedSchemas: [
+        ...(rgbNetwork === 'Mainnet' ? ['Nia'] : ['Nia', 'Ifa', 'Bfa']),
+        ...(typeof mod.WasmWallet?.prototype?.issueAssetUda === 'function' ? ['Uda', 'Cfa'] : []),
+      ],
     }
     const walletKeys = {
       accountXpubVanilla: keys.accountXpubVanilla,
@@ -543,10 +561,9 @@ export class RgbLibWasmAdapter
     const { total } = await this.getBtcBalance()
     const out: UnifiedAsset[] = [rgbBtcAsset(total, RGB_L1_PROFILE)]
     const res: any = await this.account.listAssets([])
-    // Fungible schemas rgb-lib-wasm supports: NIA, IFA and BFA (no CFA).
-    // rgbNiaAsset maps each fungible shape.
-    const assets = fungibleAssets(res)
-    for (const a of assets) out.push(rgbNiaAsset(normalizeAsset(a), RGB_L1_PROFILE))
+    for (const { raw, schema } of rgbListedAssets(res)) {
+      out.push(rgbListedAsset(raw, schema, RGB_L1_PROFILE, normalizeAsset))
+    }
     return out
   }
 
@@ -644,6 +661,122 @@ export class RgbLibWasmAdapter
     return asset
   }
 
+  /**
+   * Issue a UDA: one indivisible token (a collectible) with an optional main
+   * media and attachments. Feature-detected like issueAssetNia.
+   */
+  async issueAssetUda(params: {
+    ticker: string
+    name: string
+    details?: string | null
+    precision?: number
+    media?: RgbMediaInput | null
+    attachments?: RgbMediaInput[]
+  }): Promise<UnifiedAsset> {
+    this.assertConnected()
+    const attachments = params.attachments ?? []
+    for (const m of [params.media, ...attachments]) if (m) checkMediaInput(m)
+    return this.issueCollectible('Uda', (w) =>
+      w.issueAssetUda(
+        params.ticker,
+        params.name,
+        params.details ?? null,
+        Number(params.precision ?? 0),
+        params.media ?? null,
+        attachments,
+      ),
+    )
+  }
+
+  /** Issue a CFA: a fungible collectible with an optional media. */
+  async issueAssetCfa(params: {
+    name: string
+    details?: string | null
+    precision?: number
+    amounts: number[]
+    media?: RgbMediaInput | null
+  }): Promise<UnifiedAsset> {
+    this.assertConnected()
+    const amounts = (params.amounts ?? []).map(Number)
+    if (amounts.length === 0 || !amounts.every((n) => Number.isSafeInteger(n) && n > 0)) {
+      throw new ProtocolError(
+        'Issuance amounts must be positive safe integers',
+        'RGB_L1',
+        'BAD_REQUEST',
+        { amounts: params.amounts },
+      )
+    }
+    if (params.media) checkMediaInput(params.media)
+    return this.issueCollectible('Cfa', (w) =>
+      w.issueAssetCfa(params.name, params.details ?? null, Number(params.precision ?? 0), amounts, params.media ?? null),
+    )
+  }
+
+  /** The bytes of a media the wallet stores, by hex digest; null when it has none. */
+  async getAssetMedia(digest: string): Promise<Uint8Array | null> {
+    this.assertConnected()
+    const wallet = this.account as unknown as { getMedia?: (d: string) => unknown }
+    if (typeof wallet?.getMedia !== 'function') return null
+    const bytes = await wallet.getMedia(digest)
+    if (bytes instanceof Uint8Array) return bytes
+    if (Array.isArray(bytes)) return Uint8Array.from(bytes)
+    return null
+  }
+
+  private async issueCollectible(
+    schema: 'Uda' | 'Cfa',
+    issue: (wallet: any) => unknown,
+  ): Promise<UnifiedAsset> {
+    const wallet = this.account as any
+    const method = schema === 'Uda' ? 'issueAssetUda' : 'issueAssetCfa'
+    if (typeof wallet?.[method] !== 'function') {
+      throw new ProtocolError(
+        `${schema.toUpperCase()} issuance is not available in this rgb-lib-wasm build`,
+        'RGB_L1',
+        'NOT_SUPPORTED',
+      )
+    }
+    let issued: unknown
+    try {
+      issued = await issue(wallet)
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      throw new ProtocolError(`${schema.toUpperCase()} issuance failed: ${msg}`, 'RGB_L1', 'ISSUANCE_FAILED', {
+        message: msg,
+      })
+    }
+    await this.flushState()
+    const plain = plainFromWasm(issued)
+    if (!normalizeAsset(plain).asset_id) {
+      throw new ProtocolError(
+        `${schema.toUpperCase()} issuance returned no asset id — the wallet may have no colorable UTXO`,
+        'RGB_L1',
+        'ISSUANCE_FAILED',
+      )
+    }
+    const asset = rgbListedAsset(plain, schema, RGB_L1_PROFILE, normalizeAsset)
+    asset.metadata = { ...normalizeIssuanceMetadata(plain), ...asset.metadata }
+    return asset
+  }
+
+  /** rgb-lib's metadata omits a contract's media; its asset listing carries it. */
+  private async listedAssetMedia(assetId: string) {
+    const listed = rgbListedAssets(await this.account.listAssets([]))
+    const raw = listed.find(({ raw }) => normalizeAsset(raw).asset_id === assetId)?.raw
+    return rgbMediaRef(raw?.media)
+  }
+
+  /** The schema of a known asset, or null when the wallet cannot tell. */
+  private async assetSchema(assetId: string): Promise<RgbAssetSchema | null> {
+    try {
+      const meta: any = await this.account.getAssetMetadata(assetId)
+      const schema = String(meta?.assetSchema ?? meta?.asset_schema ?? '')
+      return (['Nia', 'Ifa', 'Bfa', 'Uda', 'Cfa'] as const).find((s) => s.toLowerCase() === schema.toLowerCase()) ?? null
+    } catch {
+      return null
+    }
+  }
+
   // --- Invoices -----------------------------------------------------------
   async createInvoice(request: InvoiceRequest): Promise<Invoice> {
     this.assertConnected()
@@ -739,7 +872,7 @@ export class RgbLibWasmAdapter
   private async listAllTransfers(): Promise<any[]> {
     const rows = (raw: any): any[] => (Array.isArray(raw) ? raw : raw?.transfers ?? [])
     const res: any = await this.account.listAssets([])
-    const assets = fungibleAssets(res)
+    const assets = listedAssets(res)
     const out: any[] = []
     for (const a of assets) {
       const assetId = normalizeAsset(a).asset_id
@@ -786,7 +919,13 @@ export class RgbLibWasmAdapter
         : opts.assignment?.type === 'Fungible' && opts.assignment.value != null
           ? opts.assignment.value
           : undefined
-    const assignment = fungibleValue != null ? { Fungible: Number(fungibleValue) } : 'Any'
+    const nonFungible =
+      opts.assignment?.type === 'NonFungible' || (!!opts.assetId && (await this.assetSchema(opts.assetId)) === 'Uda')
+    const assignment = nonFungible
+      ? 'NonFungible'
+      : fungibleValue != null
+        ? { Fungible: Number(fungibleValue) }
+        : 'Any'
     // rgb-lib takes an absolute expiration and reserves the invoice on the proxy.
     const expirationTimestamp = nowSeconds() + (opts.durationSeconds ?? DEFAULT_RECEIVE_DURATION_SECS)
     const args = [
@@ -1449,10 +1588,10 @@ export class RgbLibWasmAdapter
     )
   }
 
-  private prepareSendAsset(params: SendAssetParams): {
+  private async prepareSendAsset(params: SendAssetParams): Promise<{
     recipientMap: Record<string, Record<string, unknown>[]>
     opts: { feeRate?: number; minConfirmations?: number; donation?: boolean }
-  } {
+  }> {
     this.assertConnected()
     const amount = Number(params.amount ?? params.assignment?.value ?? 0)
     if (!Number.isFinite(amount) || amount <= 0) {
@@ -1491,9 +1630,13 @@ export class RgbLibWasmAdapter
       Array.isArray(params.transportEndpoints) && params.transportEndpoints.length > 0
         ? params.transportEndpoints
         : target.transportEndpoints
+    const nonFungible = (await this.assetSchema(token)) === 'Uda'
+    if (nonFungible && amount !== 1) {
+      throw new ProtocolError('A UDA is a single token: send an amount of 1', 'RGB_L1', 'INVALID_REQUEST')
+    }
     const recipient: Record<string, unknown> = {
       recipientId: target.recipientId,
-      assignment: toRgbLibAssignment(params.assignment, amount),
+      assignment: toRgbLibAssignment(params.assignment, amount, nonFungible),
       transportEndpoints,
       publicKey: target.publicKey,
       encryption: target.encryption ?? 'Required',
@@ -1519,13 +1662,13 @@ export class RgbLibWasmAdapter
   }
 
   async sendAsset(params: SendAssetParams): Promise<any> {
-    const { recipientMap, opts } = this.prepareSendAsset(params)
+    const { recipientMap, opts } = await this.prepareSendAsset(params)
     return this.sendRecipients(recipientMap, { ...opts, signal: params.signal })
   }
 
   /** The PSBT a send would sign, with its exact fee; nothing is saved or broadcast. */
   async previewSendAsset(params: SendAssetParams): Promise<RgbPsbtSummary> {
-    const { recipientMap, opts } = this.prepareSendAsset(params)
+    const { recipientMap, opts } = await this.prepareSendAsset(params)
     return this.sendRecipients(recipientMap, { ...opts, signal: params.signal, dryRun: true })
   }
 
@@ -1696,6 +1839,9 @@ export class RgbLibWasmAdapter
       max_supply: meta?.maxSupply ?? meta?.max_supply,
       known_circulating_supply: meta?.knownCirculatingSupply ?? meta?.known_circulating_supply,
       timestamp: meta?.timestamp,
+      details: meta?.details ?? null,
+      media: rgbMediaRef(meta?.media) ?? (await this.listedAssetMedia(assetId)),
+      token: rgbUdaToken(meta?.token),
     }
   }
 
@@ -1902,11 +2048,24 @@ function formatOutpoint(outpoint: unknown): string {
 function toRgbLibAssignment(
   assignment: { type?: string; value?: number } | null | undefined,
   amount: number,
-): { Fungible: number } {
-  if (assignment?.type && assignment.type !== 'Fungible') {
+  nonFungible = false,
+): { Fungible: number } | 'NonFungible' {
+  const expected = nonFungible ? 'NonFungible' : 'Fungible'
+  if (assignment?.type && assignment.type !== expected) {
     throw new ProtocolError(`Unsupported RGB-L1 assignment type: ${assignment.type}`, 'RGB_L1', 'INVALID_REQUEST')
   }
-  return { Fungible: Math.round(amount) }
+  return nonFungible ? 'NonFungible' : { Fungible: Math.round(amount) }
+}
+
+const MEDIA_MIME = /^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/i
+
+function checkMediaInput(m: RgbMediaInput): void {
+  if (!(m?.bytes instanceof Uint8Array) || m.bytes.length === 0) {
+    throw new ProtocolError('Media must be non-empty bytes', 'RGB_L1', 'BAD_REQUEST')
+  }
+  if (typeof m.mime !== 'string' || !MEDIA_MIME.test(m.mime)) {
+    throw new ProtocolError(`Invalid media type: ${String(m?.mime)}`, 'RGB_L1', 'BAD_REQUEST')
+  }
 }
 
 function readRgbLibBtcBalanceBucket(bucket: any): { settled: number; spendable: number; future: number } {
