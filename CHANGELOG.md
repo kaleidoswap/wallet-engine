@@ -7,6 +7,13 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+### Changed
+
+- The swap SDK peer is now `kaleidoswap` `^0.17.0`, the new name of
+  `@kaleidorg/swap-sdk`. The engine loads `kaleidoswap` and
+  `kaleidoswap/arkade`, and still uses a loader the host registered under the
+  old names.
+
 ## [1.0.0-beta.101] - 2026-12-01
 
 ### Fixed

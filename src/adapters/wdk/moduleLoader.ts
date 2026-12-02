@@ -52,6 +52,15 @@ export function hasWdkModule(pkgName: string): boolean {
   return registry.has(pkgName)
 }
 
+/**
+ * The registry key to load `pkgName` under: `pkgName` itself, unless the host
+ * registered a loader only under one of `legacyNames` (the package's earlier names).
+ */
+export function resolveWdkModuleName(pkgName: string, legacyNames: readonly string[]): string {
+  if (registry.has(pkgName)) return pkgName
+  return legacyNames.find((name) => registry.has(name)) ?? pkgName
+}
+
 /** Resolve a WDK module via the injected loader, falling back to the inline dynamic import. */
 export async function loadWdkModule(pkgName: string, fallback: () => Promise<any>): Promise<any> {
   const loader = registry.get(pkgName)

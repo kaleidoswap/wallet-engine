@@ -11,7 +11,7 @@
  * `JSON.stringify` round-trips them exactly — no tagged bigint encoding, unlike the
  * Boltz chain-swap store.
  *
- * Canonical types live in `@kaleidorg/swap-sdk/arkade`; the engine mirrors the
+ * Canonical types live in `kaleidoswap/arkade`; the engine mirrors the
  * structural subset it relies on so this compiles against any installed version.
  */
 

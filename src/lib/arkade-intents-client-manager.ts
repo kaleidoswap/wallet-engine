@@ -1,17 +1,19 @@
 /** Wallet-bound Arkade Intents venue with host-supplied RFQ transport. */
 
 import type { IWallet } from "@arkade-os/sdk";
-import { loadWdkModule } from "../adapters/wdk/moduleLoader";
+import { loadWdkModule, resolveWdkModuleName } from "../adapters/wdk/moduleLoader";
 import { ArkadeIntentsStore, type ArkadeIntentsRecord } from "../swap/arkade-intents-store";
 import { log } from "./log";
 import { WalletSessionGuard, type SessionAttempt } from "./wallet-session";
 
 /** The venue module's subpath — also the module-loader registry key. */
-const VENUE_MODULE = "@kaleidorg/swap-sdk/arkade";
+const VENUE_MODULE = "kaleidoswap/arkade";
+/** The subpath under the package's name up to 0.16. */
+const LEGACY_VENUE_MODULES = ["@kaleidorg/swap-sdk/arkade"] as const;
 
 /**
  * Structural view of the venue the engine relies on. Canonical types live in
- * `@kaleidorg/swap-sdk/arkade`; hosts wanting full typing import and cast.
+ * `kaleidoswap/arkade`; hosts wanting full typing import and cast.
  */
 export interface ArkadeIntentsVenueLike {
   prepareLightningSend(params: Record<string, unknown>): Promise<Record<string, unknown>>;
@@ -55,9 +57,9 @@ export interface ArkadeIntentsInitOptions {
   assetSwapRepository?: unknown;
 }
 
-/** Load `@kaleidorg/swap-sdk/arkade` through the host-injectable module loader. */
+/** Load `kaleidoswap/arkade` through the host-injectable module loader. */
 export function loadArkadeIntentsModule(): Promise<any> {
-  return loadWdkModule(VENUE_MODULE, () => {
+  return loadWdkModule(resolveWdkModuleName(VENUE_MODULE, LEGACY_VENUE_MODULES), () => {
     // Non-literal on purpose — see the module doc. Hosts register a
     // loader; this fallback covers node/Vite where the subpath resolves.
     const specifier = VENUE_MODULE;

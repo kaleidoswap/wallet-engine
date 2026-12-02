@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { registerWdkModule } from '../src/adapters/wdk/moduleLoader'
+import { registerWdkModule, unsealWdkModuleRegistryForTests } from '../src/adapters/wdk/moduleLoader'
 import {
   boltzSwapClientManager,
   makerBaseUrlParam,
@@ -12,13 +12,14 @@ import { BoltzChainSwapStore, encode } from '../src/swap/boltz-swap-store'
 import type { IStorageProvider } from '../src/ports'
 
 /**
- * `@kaleidorg/swap-sdk` 0.9.0 renamed `BoltzClient` to `SwapClient` and the
+ * swap-sdk 0.9.0 (then `@kaleidorg/swap-sdk`) renamed `BoltzClient` to `SwapClient` and the
  * claim/refund `boltzBaseUrl` field to `makerBaseUrl`, with no aliases. The
  * engine's peer range spans both sides of that rename (0.7.x and 0.10.x), so
  * each SDK shape must get the constructor and the field name it understands.
  */
 
-const PACKAGE = '@kaleidorg/swap-sdk'
+const PACKAGE = 'kaleidoswap'
+const LEGACY_PACKAGE = '@kaleidorg/swap-sdk'
 const MAKER = 'http://maker.test/v2'
 
 class MemoryStorage implements IStorageProvider {
@@ -143,6 +144,21 @@ describe('manager initialization', () => {
       expect((boltzSwapClientManager.getClient() as any).args).toEqual(['default:signet'])
     })
   }
+
+  it('loads a module the host registered under the pre-0.17 package name', async () => {
+    unsealWdkModuleRegistryForTests()
+    registerWdkModule(LEGACY_PACKAGE, () => modernSdk())
+    await boltzSwapClientManager.initialize({ network: 'regtest', baseUrl: MAKER })
+    expect((boltzSwapClientManager.getClient() as any).label).toBe('SwapClient')
+  })
+
+  it('prefers the current package name when both are registered', async () => {
+    unsealWdkModuleRegistryForTests()
+    registerWdkModule(LEGACY_PACKAGE, () => legacySdk())
+    registerWdkModule(PACKAGE, () => modernSdk())
+    await boltzSwapClientManager.initialize({ network: 'regtest', baseUrl: MAKER })
+    expect((boltzSwapClientManager.getClient() as any).label).toBe('SwapClient')
+  })
 
   it('fails initialization on a module with no client export', async () => {
     registerWdkModule(PACKAGE, () => ({ init: async () => undefined }))

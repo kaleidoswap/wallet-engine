@@ -1,7 +1,7 @@
 /**
  * Boltz Swap Client Manager
  *
- * Singleton owning the `@kaleidorg/swap-sdk` wasm module and one swap client
+ * Singleton owning the `kaleidoswap` wasm module and one swap client
  * (`SwapClient` from 0.9.0, `BoltzClient` before) pointed at a KaleidoSwap maker
  * (`/v2`). This is the cross-chain rail — BTC <->
  * L-BTC — distinct from the RFQ rail in `swap/KaleidoswapSwap`.
@@ -15,7 +15,7 @@
  * `BoltzChainSwap` reconciles by polling instead.
  */
 
-import { loadWdkModule } from "../adapters/wdk/moduleLoader";
+import { loadWdkModule, resolveWdkModuleName } from "../adapters/wdk/moduleLoader";
 import { log } from "./log";
 
 /**
@@ -110,7 +110,9 @@ export interface SwapMasterKeyLike {
   derivePreimage(index: bigint): { preimage: string; sha256: string; hash160: string };
 }
 
-const PACKAGE_NAME = "@kaleidorg/swap-sdk";
+const PACKAGE_NAME = "kaleidoswap";
+/** Published as `@kaleidorg/swap-sdk` up to 0.16; hosts may still register that key. */
+const LEGACY_PACKAGE_NAMES = ["@kaleidorg/swap-sdk"] as const;
 
 /**
  * Whether the loaded SDK uses the 0.9.0+ vocabulary (`SwapClient`,
@@ -202,7 +204,10 @@ class BoltzSwapClientManager {
   private async _doInitialize(config: BoltzClientConfig, generation: number): Promise<void> {
     try {
       // @ts-ignore — declared as an optional peer dep; resolved at runtime.
-      const mod: BoltzSdkModule = await loadWdkModule(PACKAGE_NAME, () => import(PACKAGE_NAME));
+      const mod: BoltzSdkModule = await loadWdkModule(
+        resolveWdkModuleName(PACKAGE_NAME, LEGACY_PACKAGE_NAMES),
+        () => import(PACKAGE_NAME),
+      );
       const SwapClient = resolveSwapClientCtor(mod);
       await mod.init(config.wasmInput);
       const client = config.baseUrl

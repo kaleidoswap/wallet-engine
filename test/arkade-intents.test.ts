@@ -209,7 +209,7 @@ describe('arkadeIntentsClientManager', () => {
         }
       }
     }
-    registerWdkModule('@kaleidorg/swap-sdk/arkade', async () => {
+    registerWdkModule('kaleidoswap/arkade', async () => {
       if (options?.delayMs) {
         await new Promise((resolve) => setTimeout(resolve, options.delayMs))
       }

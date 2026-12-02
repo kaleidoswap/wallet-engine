@@ -31,7 +31,7 @@ describe("ArkadeIntentsClientManager wallet-session guard", () => {
       }
     }
 
-    registerWdkModule("@kaleidorg/swap-sdk/arkade", async () => {
+    registerWdkModule("kaleidoswap/arkade", async () => {
       loads += 1;
       if (loads === 1) await firstLoad.promise;
       return { ArkadeIntentsVenue: FakeVenue };

@@ -81,7 +81,7 @@ export const FUNDING_MARGIN_SECONDS = 30
 /**
  * How long a lockup may stay invisible to the indexer past `valid_until`
  * before it counts as never funded. Mirrors `DEFAULT_UNKNOWN_LOCKUP_GRACE_SECONDS`
- * in `@kaleidorg/swap-sdk/arkade` (15 min).
+ * in `kaleidoswap/arkade` (15 min).
  */
 export const UNKNOWN_LOCKUP_GRACE_SECONDS = 15 * 60
 

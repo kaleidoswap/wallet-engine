@@ -7,7 +7,7 @@
  *
  * Fails closed: an HTTP error, a malformed body or a missing URL for the chain
  * rejects. Nothing is cached or retried, and requests carry no cookies, no
- * credentials and follow no redirects, matching `@kaleidorg/swap-sdk/chain-data`.
+ * credentials and follow no redirects, matching `kaleidoswap/chain-data`.
  */
 
 import type {
