@@ -1,7 +1,7 @@
 /**
  * LiquidWdkAdapter
  * ----------------
- * Wraps the WDK Liquid module (@kaleidorg/wdk-wallet-liquid, over lwk) onto the
+ * Wraps the WDK Liquid module (@kaleidoswap/wdk-wallet-liquid, over lwk) onto the
  * `IProtocolAdapter` contract. This is the "USD" path: USDt on Liquid is the
  * lite-mode "USD" asset.
  *
@@ -33,7 +33,7 @@ import {
 } from '../../types/base'
 import { getCapabilities } from '../../capabilities'
 import { PROTOCOL_OPERATIONS, type ProtocolCapability } from '../../capabilities/operations'
-import { loadWdkModule } from './moduleLoader'
+import { loadWdkModule, resolveWdkModuleName } from './moduleLoader'
 import { BaseWdkAdapter } from './BaseWdkAdapter'
 
 // Re-exported from the neutral constants module so core (disclosure) never has
@@ -52,6 +52,9 @@ import type {
   SimplicityCompileResult,
 } from '../../types/simplicity'
 import { applyTransactionFilter } from '../../lib/transaction-filter'
+
+const LIQUID_MODULE = '@kaleidoswap/wdk-wallet-liquid'
+const LEGACY_LIQUID_MODULES = ['@kaleidorg/wdk-wallet-liquid'] as const
 
 export interface LiquidSyncWarning {
   code: 'LIQUID_WATERFALLS_FALLBACK'
@@ -225,7 +228,7 @@ export class LiquidWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter
     const method = this.account?.[name]
     if (typeof method !== 'function') {
       throw new ProtocolError(
-        `${name} requires a Simplicity-capable @kaleidorg/wdk-wallet-liquid build`,
+        `${name} requires a Simplicity-capable @kaleidoswap/wdk-wallet-liquid build`,
         'LIQUID',
         'NOT_SUPPORTED',
       )
@@ -244,7 +247,10 @@ export class LiquidWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter
     await this.releasePreviousConnection()
     this.network = cfg.network ?? 'mainnet'
     // @ts-ignore — declared as a workspace/optional dep; resolved at runtime.
-    const mod = await loadWdkModule('@kaleidorg/wdk-wallet-liquid', () => import('@kaleidorg/wdk-wallet-liquid'))
+    const mod = await loadWdkModule(
+      resolveWdkModuleName(LIQUID_MODULE, LEGACY_LIQUID_MODULES),
+      () => import('@kaleidoswap/wdk-wallet-liquid'),
+    )
     const LiquidWalletManager = mod.default ?? mod
     this.manager = new LiquidWalletManager(cfg.mnemonic, {
       network: LIQUID_NETWORK_MAP[this.network] ?? 'mainnet',

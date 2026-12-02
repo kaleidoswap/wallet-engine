@@ -161,7 +161,7 @@ export const PROTOCOL_CAPABILITIES: Record<ProtocolType, ProtocolCapabilities> =
     boarding: false,
     invoiceExpiry: false,
     needsChannelLiquidity: false,
-    wdkModule: '@kaleidorg/wdk-wallet-liquid',
+    wdkModule: '@kaleidoswap/wdk-wallet-liquid',
     maturity: 'beta',
   },
 }
