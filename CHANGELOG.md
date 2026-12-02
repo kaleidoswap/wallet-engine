@@ -1,11 +1,22 @@
 # Changelog
 
-All notable changes to `@kaleidorg/wallet-engine` are documented here. The format
+All notable changes to `@kaleidoswap/wallet-engine` are documented here. The format
 is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 `1.0.0-beta` pre-release line).
 
 ## [Unreleased]
+
+## [1.0.0-beta.103] - 2026-12-02
+
+### Changed
+
+- The package moves to the `@kaleidoswap` npm scope: install
+  `@kaleidoswap/wallet-engine`. `@kaleidorg/wallet-engine` stops receiving
+  releases and will be deprecated.
+- The Liquid peer is now `@kaleidoswap/wdk-wallet-liquid` `^1.0.0-beta.12`, the
+  new name of `@kaleidorg/wdk-wallet-liquid`. The engine still uses a loader the
+  host registered under the old name.
 
 ## [1.0.0-beta.102] - 2026-12-02
 
