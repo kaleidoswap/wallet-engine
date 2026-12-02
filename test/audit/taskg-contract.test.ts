@@ -334,7 +334,7 @@ describe('G-F13: a second connect() must not leak the previous manager/account',
         this.disposed = true
       }
     }
-    registerWdkModule('@kaleidorg/wdk-wallet-liquid', () => ({ default: FakeManager }))
+    registerWdkModule('@kaleidoswap/wdk-wallet-liquid', () => ({ default: FakeManager }))
 
     const adapter = new LiquidWdkAdapter()
     await adapter.connect({ protocol: 'LIQUID', mnemonic: 'seed one', network: 'regtest' } as any)

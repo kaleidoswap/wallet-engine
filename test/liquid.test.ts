@@ -49,7 +49,7 @@ describe('LiquidWdkAdapter', () => {
         return {}
       }
     }
-    registerWdkModule('@kaleidorg/wdk-wallet-liquid', () => ({ default: FakeLiquidWalletManager }))
+    registerWdkModule('@kaleidoswap/wdk-wallet-liquid', () => ({ default: FakeLiquidWalletManager }))
 
     let receivedWarning: PublicLiquidSyncWarning | undefined
     const adapter = new LiquidWdkAdapter()
@@ -87,7 +87,7 @@ describe('LiquidWdkAdapter', () => {
         return {}
       }
     }
-    registerWdkModule('@kaleidorg/wdk-wallet-liquid', () => ({ default: FakeLiquidWalletManager }))
+    registerWdkModule('@kaleidoswap/wdk-wallet-liquid', () => ({ default: FakeLiquidWalletManager }))
 
     const put = vi.fn()
     const secretsStore: PublicLiquidSecretsStore = { put }
@@ -127,7 +127,7 @@ describe('LiquidWdkAdapter', () => {
         return {}
       }
     }
-    registerWdkModule('@kaleidorg/wdk-wallet-liquid', () => ({ default: FakeLiquidWalletManager }))
+    registerWdkModule('@kaleidoswap/wdk-wallet-liquid', () => ({ default: FakeLiquidWalletManager }))
 
     const adapter = new LiquidWdkAdapter()
     await adapter.connect({ protocol: 'LIQUID', mnemonic: 'test mnemonic', network: 'mainnet' })

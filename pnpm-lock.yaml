@@ -47,12 +47,12 @@ importers:
       '@kaleidorg/wdk-protocol-swap-kaleidoswap':
         specifier: ^1.0.0-beta.3
         version: 1.0.0-beta.3(@tetherto/wdk-wallet@1.0.0-beta.26(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(bare-tcp@2.5.4(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))))(typescript@5.9.3)
-      '@kaleidorg/wdk-wallet-liquid':
-        specifier: 1.0.0-beta.11
-        version: 1.0.0-beta.11(@tetherto/wdk-wallet@1.0.0-beta.26(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(bare-tcp@2.5.4(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))))
       '@kaleidorg/wdk-wallet-rln':
         specifier: ^1.0.0-beta.5
         version: 1.0.0-beta.5(@tetherto/wdk-wallet@1.0.0-beta.26(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(bare-tcp@2.5.4(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))))(typescript@5.9.3)
+      '@kaleidoswap/wdk-wallet-liquid':
+        specifier: 1.0.0-beta.12
+        version: 1.0.0-beta.12(@tetherto/wdk-wallet@1.0.0-beta.26(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(bare-tcp@2.5.4(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))))
       '@secondts/bark':
         specifier: ^0.27.0
         version: 0.27.0
@@ -616,8 +616,13 @@ packages:
     peerDependencies:
       '@tetherto/wdk-wallet': ^1.0.0-beta.6
 
-  '@kaleidorg/wdk-wallet-liquid@1.0.0-beta.11':
-    resolution: {integrity: sha512-m6jDNmHxOBLaIhDIj0B6TMVEUR31x+p1qPElQk038mcZf5kl4qjuhi1KhxDhK4mF97eVbCP7Pngq/zrHyuYnYQ==}
+  '@kaleidorg/wdk-wallet-rln@1.0.0-beta.5':
+    resolution: {integrity: sha512-5u9AzKpMHRMtp0EoHammRA6LUJ0MfHIdbSMqhRtqWF4o8+31sykCNvlUJk7tP40bm04g2FQ9wOiVKUOdrpYdBA==}
+    peerDependencies:
+      '@tetherto/wdk-wallet': ^1.0.0-beta.6
+
+  '@kaleidoswap/wdk-wallet-liquid@1.0.0-beta.12':
+    resolution: {integrity: sha512-zqwfMhOcloWdnXRPCvMG+iEI4XGsQ1RJE3j+GhDqd1g9LJnBnLW/arAVLaAeuPWFrBAAAJZTw2UlqVrbE8WooQ==}
     peerDependencies:
       '@tetherto/wdk-wallet': ^1.0.0-beta.6
       lwk-rn: ^0.9.0-2.0.3
@@ -627,11 +632,6 @@ packages:
         optional: true
       lwk_wasm:
         optional: true
-
-  '@kaleidorg/wdk-wallet-rln@1.0.0-beta.5':
-    resolution: {integrity: sha512-5u9AzKpMHRMtp0EoHammRA6LUJ0MfHIdbSMqhRtqWF4o8+31sykCNvlUJk7tP40bm04g2FQ9wOiVKUOdrpYdBA==}
-    peerDependencies:
-      '@tetherto/wdk-wallet': ^1.0.0-beta.6
 
   '@lightsparkdev/core@1.5.2':
     resolution: {integrity: sha512-7EiV/Ld+IqAQJYvSLN2gS6E/UrcCCQ/H4voUz+nAPUDSk8U1P06afTKALh1FeizAXIzqxt1jFQWmQlXPSXmxIA==}
@@ -3344,17 +3344,17 @@ snapshots:
     transitivePeerDependencies:
       - typescript
 
-  '@kaleidorg/wdk-wallet-liquid@1.0.0-beta.11(@tetherto/wdk-wallet@1.0.0-beta.26(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(bare-tcp@2.5.4(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))))':
-    dependencies:
-      '@tetherto/wdk-wallet': 1.0.0-beta.26(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(bare-tcp@2.5.4(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)))
-      lwk_node: 0.19.0
-
   '@kaleidorg/wdk-wallet-rln@1.0.0-beta.5(@tetherto/wdk-wallet@1.0.0-beta.26(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(bare-tcp@2.5.4(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))))(typescript@5.9.3)':
     dependencies:
       '@tetherto/wdk-wallet': 1.0.0-beta.26(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(bare-tcp@2.5.4(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)))
       kaleido-sdk: 0.1.23(typescript@5.9.3)
     transitivePeerDependencies:
       - typescript
+
+  '@kaleidoswap/wdk-wallet-liquid@1.0.0-beta.12(@tetherto/wdk-wallet@1.0.0-beta.26(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(bare-tcp@2.5.4(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))))':
+    dependencies:
+      '@tetherto/wdk-wallet': 1.0.0-beta.26(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(bare-tcp@2.5.4(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)))
+      lwk_node: 0.19.0
 
   '@lightsparkdev/core@1.5.2':
     dependencies:
