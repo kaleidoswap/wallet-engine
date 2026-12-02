@@ -1,7 +1,7 @@
 /**
  * BoltzChainSwap
  * --------------
- * BTC <-> L-BTC chain swaps against a KaleidoSwap maker over `@kaleidorg/swap-sdk`
+ * BTC <-> L-BTC chain swaps against a KaleidoSwap maker over `kaleidoswap`
  * (Boltz protocol, maker `/v2`). Unlike the RFQ rail in `KaleidoswapSwap`, this
  * moves BTC between chains and never touches RGB. The SDK is self-contained here:
  * it reads the lockup UTXO from Esplora, builds and signs the claim/refund, and

@@ -104,9 +104,9 @@ actually load that adapter's subpath.
 | `…/adapters/wdk` (RGB/RLN) | `@kaleidorg/wdk-wallet-rln` |
 | `…/adapters/wdk/wasm-liquid` | `@kaleidorg/wdk-wallet-liquid` |
 | `…/adapters/wdk/wasm-rgb` | `@utexo/rgb-lib-wasm` |
-| `…/adapters/wdk` (Arkade) | `@arkade-os/sdk` (+`@kaleidorg/swap-sdk` and `@arkade-os/swap` for Lightning over Arkade Intents) |
+| `…/adapters/wdk` (Arkade) | `@arkade-os/sdk` (+`kaleidoswap` and `@arkade-os/swap` for Lightning over Arkade Intents) |
 | `…/swap` | `@kaleidorg/wdk-protocol-swap-kaleidoswap` |
-| `…/swap` (`BoltzChainSwap`, Arkade intents) | `@kaleidorg/swap-sdk` (see [versions](#kaleidorgswap-sdk-versions)) |
+| `…/swap` (`BoltzChainSwap`, Arkade intents) | `kaleidoswap` (see [versions](#kaleidoswap-versions)) |
 | `…/format` | `kaleido-sdk` |
 | legacy `…/adapters/spark` \| `/arkade` \| `/rgb` \| `/flashnet` | `@buildonspark/spark-sdk` \| `@arkade-os/sdk` \| `kaleido-sdk` \| `@flashnet/sdk` |
 
@@ -276,15 +276,14 @@ Spark BTC sends resolve encoded invoice amounts before policy evaluation and
 reject conflicting caller amounts. Token invoices must use the asset-payment
 surface; `sendPayment` accepts sats invoices only.
 
-### `@kaleidorg/swap-sdk` versions
+### `kaleidoswap` versions
 
-The engine needs `@kaleidorg/swap-sdk` 0.12 or 0.14 (peer range `^0.12.0 || ^0.14.0`), for both the
+The engine needs `kaleidoswap` 0.17 or later (peer range `^0.17.0`), for both the
 BTC ↔ L-BTC chain swaps (`BoltzChainSwap`) and the Arkade Intents venue
-(`@kaleidorg/swap-sdk/arkade`) behind Lightning on Arkade. Earlier releases strand
-Arkade swaps: with `@arkade-os/swap` 0.0.21+ the 0.10 venue fails refunds and claims
-silently, and before 0.12 a `prepared` swap is cancelled on the first `unknown`
-lockup read past its deadline. Install the `@arkade-os/sdk` and `@arkade-os/swap`
-versions that swap-sdk release declares as peers.
+(`kaleidoswap/arkade`) behind Lightning on Arkade. Up to 0.16 the SDK was published
+as `@kaleidorg/swap-sdk`; a host that still registers its module loader under that
+name (or `@kaleidorg/swap-sdk/arkade`) keeps working. Install the `@arkade-os/sdk`
+and `@arkade-os/swap` versions that release declares as peers.
 
 ## Extending: add a protocol
 

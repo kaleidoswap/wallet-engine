@@ -44,9 +44,6 @@ importers:
       '@flashnet/sdk':
         specifier: ^0.5.7
         version: 0.5.10(@buildonspark/spark-sdk@0.15.0(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-events@2.9.2(bare-abort-controller@1.1.2))(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(react-native@0.81.5(@babel/core@7.29.7)(react@19.3.1))(react@19.3.1)(ws@8.21.3))(typescript@5.9.3)
-      '@kaleidorg/swap-sdk':
-        specifier: ^0.15.0
-        version: 0.15.0(@arkade-os/sdk@0.5.5(bip32@5.0.1(typescript@5.9.3)))
       '@kaleidorg/wdk-protocol-swap-kaleidoswap':
         specifier: ^1.0.0-beta.3
         version: 1.0.0-beta.3(@tetherto/wdk-wallet@1.0.0-beta.26(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(bare-tcp@2.5.4(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))))(typescript@5.9.3)
@@ -80,6 +77,9 @@ importers:
       kaleido-sdk:
         specifier: ^0.1.23
         version: 0.1.23(typescript@5.9.3)
+      kaleidoswap:
+        specifier: ^0.17.0
+        version: 0.17.0(@arkade-os/sdk@0.5.5(bip32@5.0.1(typescript@5.9.3)))
       react:
         specifier: 19.3.1
         version: 19.3.1
@@ -610,18 +610,6 @@ packages:
 
   '@js-sdsl/ordered-map@4.4.2':
     resolution: {integrity: sha512-iUKgm52T8HOE/makSxjqoWhe95ZJA1/G1sYsGev2JDKUSS14KAgg1LHb+Ba+IPow0xflbnSkOsZcO08C7w1gYw==}
-
-  '@kaleidorg/swap-sdk@0.15.0':
-    resolution: {integrity: sha512-+ioxB+f/CJgkRRoQI/mwy7tm7HDtkkZn1suyIq7JHW+oZXt2yWh51dtAXPvrZoSnYBs1g83Z9zT9At/COkMnmA==}
-    engines: {node: '>=22'}
-    peerDependencies:
-      '@arkade-os/sdk': '>=0.5.0 <0.6.0'
-      '@arkade-os/swap': '>=0.1.0 <0.2.0'
-    peerDependenciesMeta:
-      '@arkade-os/sdk':
-        optional: true
-      '@arkade-os/swap':
-        optional: true
 
   '@kaleidorg/wdk-protocol-swap-kaleidoswap@1.0.0-beta.3':
     resolution: {integrity: sha512-bSFvV/i5obI2yzQS3sgb6dxLhPL8dURGzG6VCrCHSGm5F23CH0o+kjQaheD5+QPpCF74guP5LhRzvkO1+QqR2Q==}
@@ -1972,6 +1960,18 @@ packages:
   kaleido-sdk@0.1.23:
     resolution: {integrity: sha512-lOmqhAlatVKj+PT43As1zpRFPszd5yy93yKfhkq+tBEa+SVW4QPlJlfhQrOJTnDaSZEBI441asLXj8WRwnPTsA==}
     engines: {node: '>=18.0.0'}
+
+  kaleidoswap@0.17.0:
+    resolution: {integrity: sha512-lRNDE43w9HyQQdGOKnEEDWRT3UBtPxv745ipUHb5zxEsmfrq1N3+/QMyOCUoDd/HUDDWwryusBh55efbQfJm8w==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      '@arkade-os/sdk': '>=0.5.0 <0.6.0'
+      '@arkade-os/swap': '>=0.1.0 <0.2.0'
+    peerDependenciesMeta:
+      '@arkade-os/sdk':
+        optional: true
+      '@arkade-os/swap':
+        optional: true
 
   leven@3.1.0:
     resolution: {integrity: sha512-qsda+H8jTaUaN/x5vzW2rzc+8Rw4TAQ/4KjB46IwK5VH+IlVeeeje/EoZRpiXvIqjFgK84QffqPztGI3VBLG1A==}
@@ -3336,10 +3336,6 @@ snapshots:
       '@jridgewell/sourcemap-codec': 1.6.0
 
   '@js-sdsl/ordered-map@4.4.2': {}
-
-  '@kaleidorg/swap-sdk@0.15.0(@arkade-os/sdk@0.5.5(bip32@5.0.1(typescript@5.9.3)))':
-    optionalDependencies:
-      '@arkade-os/sdk': 0.5.5(bip32@5.0.1(typescript@5.9.3))
 
   '@kaleidorg/wdk-protocol-swap-kaleidoswap@1.0.0-beta.3(@tetherto/wdk-wallet@1.0.0-beta.26(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(bare-tcp@2.5.4(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))))(typescript@5.9.3)':
     dependencies:
@@ -4952,6 +4948,10 @@ snapshots:
       openapi-fetch: 0.15.2
     transitivePeerDependencies:
       - typescript
+
+  kaleidoswap@0.17.0(@arkade-os/sdk@0.5.5(bip32@5.0.1(typescript@5.9.3))):
+    optionalDependencies:
+      '@arkade-os/sdk': 0.5.5(bip32@5.0.1(typescript@5.9.3))
 
   leven@3.1.0: {}
 
