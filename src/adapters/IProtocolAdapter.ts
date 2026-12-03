@@ -303,7 +303,8 @@ export interface IRgbHtlcOperations {
    * Lock `amount` of `assetId` in a swap HTLC: a witness send to the
    * counterparty's `recipientId` on an output of `htlcSat`, sealed with its
    * `blinding` (a u64 as a decimal string, passed to rgb-lib unrounded).
-   * Transport endpoints default to the wallet's own.
+   * Defaults to no transport endpoints so the caller can hand the resulting
+   * consignment to the maker via `postSubmarineRgbLock` (kaleidoswap 0.18+).
    */
   fundRgbHtlcLock(params: {
     assetId: string
@@ -314,21 +315,25 @@ export interface IRgbHtlcOperations {
     transportEndpoints?: string[]
     minConfirmations?: number
     feeRate?: number
-  }): Promise<{ txid: string }>
+  }): Promise<{ txid: string; vout?: number; consignment?: string }>
   /**
    * Accept the counterparty's lock consignment for `recipientId` and register the
    * asset. `awaitingConfirmations` while the lock has fewer than `minConfirmations`.
    * Fails if the lock assigns anything other than `amount` of `assetId`.
+   * Pass `consignment` (base64, from `getReverseRgbLock` or local lock) on
+   * kaleidoswap 0.18+; `consignmentEndpoint` is kept only for legacy swaps.
    */
   acceptRgbHtlcLock(params: {
     recipientId: string
-    consignmentEndpoint: string
+    consignment?: string
+    consignmentEndpoint?: string
     /** Lock blinding as a decimal string (u64). */
     blinding: string
     minConfirmations: number
     assetId: string
     amount: number
     lockTxid: string
+    lockVout?: number
   }): Promise<{ status: 'accepted' | 'awaitingConfirmations' }>
   /** A fresh witness receive of this wallet, as an address, for an HTLC payout. */
   rgbHtlcPayoutAddress(params?: { assetId?: string }): Promise<{ address: string; recipientId: string }>

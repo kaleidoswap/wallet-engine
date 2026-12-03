@@ -983,7 +983,7 @@ export class RgbLibWasmAdapter
     transportEndpoints?: string[]
     minConfirmations?: number
     feeRate?: number
-  }): Promise<{ txid: string }> {
+  }): Promise<{ txid: string; vout?: number; consignment?: string }> {
     this.assertConnected()
     this.requireHtlcBinding('psbtOpPrepare')
     if (!params.assetId || !params.recipientId) {
@@ -999,10 +999,9 @@ export class RgbLibWasmAdapter
     if (!/^\d{1,20}$/.test(params.blinding) || BigInt(params.blinding) > U64_MAX) {
       throw new ProtocolError('HTLC lock blinding must be a u64 decimal string', 'RGB_L1', 'INVALID_PARAMS')
     }
-    const transportEndpoints =
-      params.transportEndpoints && params.transportEndpoints.length > 0
-        ? params.transportEndpoints
-        : this.transportEndpoints
+    // Proxy 1.0 / kaleidoswap 0.18+: witness sends with a caller blinding carry
+    // no transport endpoints; the consignment is handed directly to the maker.
+    const transportEndpoints = params.transportEndpoints ? [...params.transportEndpoints] : []
     const sat = String(params.htlcSat)
     const witnessData = { amountSat: sat, amount_sat: sat, blinding: params.blinding }
     const recipient = {
@@ -1020,37 +1019,73 @@ export class RgbLibWasmAdapter
     })
     const txid = typeof result?.txid === 'string' ? result.txid : ''
     if (!txid) throw new ProtocolError('HTLC lock send returned no txid', 'RGB_L1', 'SEND_ERROR')
-    return { txid }
+    const rawVout = result?.vout
+    const vout = typeof rawVout === 'number' && Number.isInteger(rawVout) && rawVout >= 0 ? rawVout : undefined
+    const consignment =
+      typeof result?.consignment === 'string' && result.consignment.length > 0
+        ? result.consignment
+        : undefined
+    return {
+      txid,
+      ...(vout !== undefined ? { vout } : {}),
+      ...(consignment !== undefined ? { consignment } : {}),
+    }
   }
 
   async acceptRgbHtlcLock(params: {
     recipientId: string
-    consignmentEndpoint: string
+    consignment?: string
+    consignmentEndpoint?: string
     blinding: string
     minConfirmations: number
     assetId: string
     amount: number
     lockTxid: string
+    lockVout?: number
   }): Promise<{ status: 'accepted' | 'awaitingConfirmations' }> {
     this.assertConnected()
-    this.requireHtlcBinding('fetchAndAcceptTransferByRecipientId')
     if (!Number.isSafeInteger(params.amount) || params.amount <= 0) {
       throw new ProtocolError('HTLC lock amount must be a positive integer', 'RGB_L1', 'INVALID_PARAMS')
     }
+    const expected = { assetId: params.assetId, assetSchema: 'Nia', assignment: { Fungible: params.amount } }
     let accepted: any
-    try {
-      accepted = await this.account.fetchAndAcceptTransferByRecipientId(
-        this.online,
-        params.recipientId,
-        params.recipientId,
-        params.consignmentEndpoint,
-        params.blinding,
-        params.minConfirmations,
-        { assetId: params.assetId, assetSchema: 'Nia', assignment: { Fungible: params.amount } },
+    if (params.consignment) {
+      this.requireHtlcBinding('acceptHtlcConsignment')
+      try {
+        accepted = await this.account.acceptHtlcConsignment(
+          this.online,
+          params.consignment,
+          params.lockTxid,
+          params.blinding,
+          params.minConfirmations,
+          expected,
+        )
+      } catch (e) {
+        if (wasmErrorStartsWith(e, 'Insufficient confirmations')) return { status: 'awaitingConfirmations' }
+        throw e
+      }
+    } else if (params.consignmentEndpoint) {
+      this.requireHtlcBinding('fetchAndAcceptTransferByRecipientId')
+      try {
+        accepted = await this.account.fetchAndAcceptTransferByRecipientId(
+          this.online,
+          params.recipientId,
+          params.recipientId,
+          params.consignmentEndpoint,
+          params.blinding,
+          params.minConfirmations,
+          expected,
+        )
+      } catch (e) {
+        if (wasmErrorStartsWith(e, 'Insufficient confirmations')) return { status: 'awaitingConfirmations' }
+        throw e
+      }
+    } else {
+      throw new ProtocolError(
+        'HTLC lock acceptance needs a consignment or legacy consignmentEndpoint',
+        'RGB_L1',
+        'INVALID_PARAMS',
       )
-    } catch (e) {
-      if (wasmErrorStartsWith(e, 'Insufficient confirmations')) return { status: 'awaitingConfirmations' }
-      throw e
     }
     const assignments: any[] = accepted?.assignments ?? []
     if (assignments.length !== 1 || Number(assignments[0]?.Fungible) !== params.amount) {
@@ -1060,7 +1095,7 @@ export class RgbLibWasmAdapter
         'INVALID_PARAMS',
       )
     }
-    await this.account.saveNewAsset(this.online, accepted.consignment, params.lockTxid)
+    await this.account.saveNewAsset(this.online, accepted.consignment ?? params.consignment, params.lockTxid)
     await this.flushState()
     return { status: 'accepted' }
   }
@@ -1737,6 +1772,12 @@ export class RgbLibWasmAdapter
       txid: typeof result?.txid === 'string' ? result.txid : '',
       batchTransferIdx: result?.batchTransferIdx != null ? Number(result.batchTransferIdx) : undefined,
       entropy: result?.entropy != null ? String(result.entropy) : undefined,
+      ...(typeof result?.vout === 'number' && Number.isInteger(result.vout) && result.vout >= 0
+        ? { vout: result.vout }
+        : {}),
+      ...(typeof result?.consignment === 'string' && result.consignment.length > 0
+        ? { consignment: result.consignment }
+        : {}),
     }
   }
 

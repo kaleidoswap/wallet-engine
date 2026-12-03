@@ -78,8 +78,8 @@ importers:
         specifier: ^0.1.23
         version: 0.1.23(typescript@5.9.3)
       kaleidoswap:
-        specifier: ^0.17.0
-        version: 0.17.0(@arkade-os/sdk@0.5.5(bip32@5.0.1(typescript@5.9.3)))
+        specifier: ^0.18.0
+        version: 0.18.0(@arkade-os/sdk@0.5.5(bip32@5.0.1(typescript@5.9.3)))
       react:
         specifier: 19.3.1
         version: 19.3.1
@@ -1961,8 +1961,8 @@ packages:
     resolution: {integrity: sha512-lOmqhAlatVKj+PT43As1zpRFPszd5yy93yKfhkq+tBEa+SVW4QPlJlfhQrOJTnDaSZEBI441asLXj8WRwnPTsA==}
     engines: {node: '>=18.0.0'}
 
-  kaleidoswap@0.17.0:
-    resolution: {integrity: sha512-lRNDE43w9HyQQdGOKnEEDWRT3UBtPxv745ipUHb5zxEsmfrq1N3+/QMyOCUoDd/HUDDWwryusBh55efbQfJm8w==}
+  kaleidoswap@0.18.0:
+    resolution: {integrity: sha512-62RDg0xgbKpeimBHovHyKupGug9aZWYXekj6SeEYckxBa1AiSsLY9rTqtWhbyDrbYTcoElshHeyl0CPwXLFMuQ==}
     engines: {node: '>=22'}
     peerDependencies:
       '@arkade-os/sdk': '>=0.5.0 <0.6.0'
@@ -4949,7 +4949,7 @@ snapshots:
     transitivePeerDependencies:
       - typescript
 
-  kaleidoswap@0.17.0(@arkade-os/sdk@0.5.5(bip32@5.0.1(typescript@5.9.3))):
+  kaleidoswap@0.18.0(@arkade-os/sdk@0.5.5(bip32@5.0.1(typescript@5.9.3))):
     optionalDependencies:
       '@arkade-os/sdk': 0.5.5(bip32@5.0.1(typescript@5.9.3))
 

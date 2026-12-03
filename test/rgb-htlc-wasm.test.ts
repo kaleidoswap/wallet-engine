@@ -33,6 +33,17 @@ function coloredPsbt(): { psbt: string; txid: string } {
 
 const LOCK = {
   recipientId: 'wvout:abc',
+  consignment: 'YmFzZTY0LWNvbnNpZ25tZW50',
+  blinding: '12345678901234567890',
+  minConfirmations: 1,
+  assetId: ASSET,
+  amount: 5_000_000,
+  lockTxid: LOCK_TXID,
+  lockVout: 0,
+}
+
+const LEGACY_LOCK = {
+  recipientId: 'wvout:abc',
   consignmentEndpoint: 'rpcs://proxy.example/json-rpc',
   blinding: '12345678901234567890',
   minConfirmations: 1,
@@ -62,7 +73,29 @@ describe('RgbLibWasmAdapter HTLC operations', () => {
     ).rejects.toMatchObject(notSupported)
   })
 
-  it('accepts a lock with the expected transfer, then registers the asset', async () => {
+  it('accepts a lock consignment directly via acceptHtlcConsignment and registers the asset', async () => {
+    const calls: any[] = []
+    const adapter = connected({
+      acceptHtlcConsignment: async (...args: any[]) => {
+        calls.push(['accept', ...args])
+        return { consignment: 'c0ffee', assignments: [{ Fungible: 5_000_000 }] }
+      },
+      saveNewAsset: async (...args: any[]) => calls.push(['save', ...args]),
+    })
+    expect(await adapter.acceptRgbHtlcLock(LOCK)).toEqual({ status: 'accepted' })
+    expect(calls[0]).toEqual([
+      'accept',
+      { _online: true },
+      LOCK.consignment,
+      LOCK_TXID,
+      LOCK.blinding,
+      1,
+      { assetId: ASSET, assetSchema: 'Nia', assignment: { Fungible: 5_000_000 } },
+    ])
+    expect(calls[1]).toEqual(['save', { _online: true }, 'c0ffee', LOCK_TXID])
+  })
+
+  it('accepts a legacy proxy lock with fetchAndAcceptTransferByRecipientId', async () => {
     const calls: any[] = []
     const adapter = connected({
       fetchAndAcceptTransferByRecipientId: async (...args: any[]) => {
@@ -71,14 +104,14 @@ describe('RgbLibWasmAdapter HTLC operations', () => {
       },
       saveNewAsset: async (...args: any[]) => calls.push(['save', ...args]),
     })
-    expect(await adapter.acceptRgbHtlcLock(LOCK)).toEqual({ status: 'accepted' })
+    expect(await adapter.acceptRgbHtlcLock(LEGACY_LOCK)).toEqual({ status: 'accepted' })
     expect(calls[0]).toEqual([
       'fetch',
       { _online: true },
       'wvout:abc',
       'wvout:abc',
-      LOCK.consignmentEndpoint,
-      LOCK.blinding,
+      LEGACY_LOCK.consignmentEndpoint,
+      LEGACY_LOCK.blinding,
       1,
       { assetId: ASSET, assetSchema: 'Nia', assignment: { Fungible: 5_000_000 } },
     ])
@@ -88,7 +121,7 @@ describe('RgbLibWasmAdapter HTLC operations', () => {
   it('reports a lock without enough confirmations as awaiting', async () => {
     let saved = false
     const adapter = connected({
-      fetchAndAcceptTransferByRecipientId: async () => {
+      acceptHtlcConsignment: async () => {
         throw 'Insufficient confirmations: needed 1, got 0'
       },
       saveNewAsset: async () => {
@@ -101,12 +134,19 @@ describe('RgbLibWasmAdapter HTLC operations', () => {
 
   it('refuses a lock that assigns a different amount', async () => {
     const adapter = connected({
-      fetchAndAcceptTransferByRecipientId: async () => ({ consignment: 'c0', assignments: [{ Fungible: 1 }] }),
+      acceptHtlcConsignment: async () => ({ consignment: 'c0', assignments: [{ Fungible: 1 }] }),
       saveNewAsset: async () => {
         throw new Error('must not save')
       },
     })
     await expect(adapter.acceptRgbHtlcLock(LOCK)).rejects.toThrow(/expected 5000000/)
+  })
+
+  it('refuses a lock with neither consignment nor consignmentEndpoint', async () => {
+    const adapter = connected({})
+    await expect(
+      adapter.acceptRgbHtlcLock({ ...LOCK, consignment: undefined }),
+    ).rejects.toMatchObject({ code: 'INVALID_PARAMS' })
   })
 
   it('turns a witness receive into a payout address on the wallet network', async () => {
@@ -238,7 +278,7 @@ describe('RgbLibWasmAdapter.fundRgbHtlcLock', () => {
     minConfirmations: 1,
   }
 
-  function sender(seen: any[], txid: unknown = 'lock-txid') {
+  function sender(seen: any[], sendResult: Record<string, unknown> = { txid: 'lock-txid' }) {
     return connected({
       sync: async () => {},
       refresh: async () => ({}),
@@ -249,13 +289,15 @@ describe('RgbLibWasmAdapter.fundRgbHtlcLock', () => {
         return { psbt: 'unsigned' }
       },
       signPsbt: (p: string) => `signed:${p}`,
-      sendEnd: async () => ({ txid }),
+      sendEnd: async () => sendResult,
     })
   }
 
-  it('passes the u64 blinding to rgb-lib unrounded and returns the txid', async () => {
+  it('passes the u64 blinding to rgb-lib unrounded and returns txid, vout and consignment', async () => {
     const seen: any[] = []
-    expect(await sender(seen).fundRgbHtlcLock(FUND)).toEqual({ txid: 'lock-txid' })
+    expect(
+      await sender(seen, { txid: 'lock-txid', vout: 1, consignment: 'YmFzZTY0' }).fundRgbHtlcLock(FUND),
+    ).toEqual({ txid: 'lock-txid', vout: 1, consignment: 'YmFzZTY0' })
     const recipient = seen[0].map[ASSET][0]
     expect(recipient.recipientId).toBe('wvout:maker')
     expect(recipient.assignment).toEqual({ Fungible: 5_000_000 })
@@ -265,10 +307,10 @@ describe('RgbLibWasmAdapter.fundRgbHtlcLock', () => {
     expect(seen[0].minConf).toBe(1)
   })
 
-  it('falls back to the wallet transport endpoints', async () => {
+  it('sends with no transport endpoints by default (kaleidoswap 0.18+ maker consignment handover)', async () => {
     const seen: any[] = []
-    await sender(seen).fundRgbHtlcLock({ ...FUND, transportEndpoints: [] })
-    expect(seen[0].map[ASSET][0].transportEndpoints).toEqual(['rpcs://proxy.example/json-rpc'])
+    await sender(seen).fundRgbHtlcLock({ ...FUND, transportEndpoints: undefined })
+    expect(seen[0].map[ASSET][0].transportEndpoints).toEqual([])
   })
 
   it.each([
@@ -284,7 +326,7 @@ describe('RgbLibWasmAdapter.fundRgbHtlcLock', () => {
   })
 
   it('fails when the send returns no txid', async () => {
-    await expect(sender([], null).fundRgbHtlcLock(FUND)).rejects.toMatchObject({ code: 'SEND_ERROR' })
+    await expect(sender([], { txid: null }).fundRgbHtlcLock(FUND)).rejects.toMatchObject({ code: 'SEND_ERROR' })
   })
 })
 
