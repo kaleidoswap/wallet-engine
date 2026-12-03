@@ -330,6 +330,88 @@ describe('RgbLibWasmAdapter.fundRgbHtlcLock', () => {
   })
 })
 
+describe('RgbLibWasmAdapter.rgbHtlcLockConsignment', () => {
+  const HTLC_SCRIPT = OutScript.encode({ type: 'tr', pubkey: PUBKEY.subarray(1) })
+  const CONSIGNMENT = new Uint8Array([1, 2, 3, 250, 251])
+
+  function lockPsbt(): Uint8Array {
+    const tx = new Transaction({ allowUnknownOutputs: true })
+    tx.addInput({ txid: 'bb'.repeat(32), index: 0, witnessUtxo: { script: p2wpkh(PUBKEY).script, amount: 9000n } })
+    tx.addOutput({ script: OutScript.encode({ type: 'unknown', script: hex.decode('6a') }), amount: 0n })
+    tx.addOutput({ script: p2wpkh(PUBKEY).script, amount: 7000n })
+    tx.addOutput({ script: HTLC_SCRIPT, amount: 1000n })
+    return tx.toPSBT()
+  }
+
+  function wallet(rows: any[], consignments: Record<number, Uint8Array | null> = { 7: CONSIGNMENT }) {
+    const seen: any[] = []
+    const adapter = connected(
+      {
+        listTransfers: async (filter: unknown, scope: unknown) => {
+          seen.push([filter, scope])
+          return rows
+        },
+        getConsignment: (idx: number) => consignments[idx] ?? null,
+      },
+      { wasmModule: { scriptBufFromRecipientId: (id: string) => (id === 'wvout:maker' ? hex.encode(HTLC_SCRIPT) : null) } },
+    )
+    return { adapter, seen }
+  }
+
+  const send = { idx: 7, txid: LOCK_TXID, kind: 'Send', recipientId: 'wvout:maker', psbt: lockPsbt() }
+
+  it("reads the lock's consignment and HTLC output from the send record", async () => {
+    const { adapter, seen } = wallet([{ ...send, idx: 3, kind: 'ReceiveWitness' }, send])
+    expect(await adapter.rgbHtlcLockConsignment({ assetId: ASSET, lockTxid: LOCK_TXID })).toEqual({
+      consignment: base64.encode(CONSIGNMENT),
+      vout: 2,
+    })
+    expect(seen).toEqual([[{ Id: ASSET }, 'All']])
+  })
+
+  it.each([
+    ['no send for the txid', [{ ...send, txid: 'cc'.repeat(32) }], undefined],
+    ['a send with no PSBT', [{ ...send, psbt: null }], undefined],
+    ['a PSBT that pays nothing to the recipient', [{ ...send, recipientId: 'wvout:other' }], undefined],
+    ['no stored consignment', [send], { 7: null }],
+  ])('returns null for %s', async (_label, rows, consignments) => {
+    const { adapter } = wallet(rows as any[], consignments as any)
+    expect(await adapter.rgbHtlcLockConsignment({ assetId: ASSET, lockTxid: LOCK_TXID })).toBeNull()
+  })
+
+  it('refuses a read-back without an asset id or txid', async () => {
+    const { adapter } = wallet([send])
+    await expect(adapter.rgbHtlcLockConsignment({ assetId: ASSET, lockTxid: '' })).rejects.toMatchObject({
+      code: 'INVALID_PARAMS',
+    })
+  })
+
+  it('fills a funding answer that lacks the consignment from the send record', async () => {
+    const adapter = connected(
+      {
+        sync: async () => {},
+        refresh: async () => ({}),
+        psbtOpPrepare: async () => ({}),
+        sendBegin: async () => ({ psbt: 'unsigned' }),
+        signPsbt: (p: string) => `signed:${p}`,
+        sendEnd: async () => ({ txid: LOCK_TXID }),
+        listTransfers: async () => [send],
+        getConsignment: (idx: number) => (idx === 7 ? CONSIGNMENT : null),
+      },
+      { wasmModule: { scriptBufFromRecipientId: () => hex.encode(HTLC_SCRIPT) } },
+    )
+    expect(
+      await adapter.fundRgbHtlcLock({
+        assetId: ASSET,
+        amount: 5_000_000,
+        recipientId: 'wvout:maker',
+        blinding: '42',
+        htlcSat: 1_000,
+      }),
+    ).toEqual({ txid: LOCK_TXID, vout: 2, consignment: base64.encode(CONSIGNMENT) })
+  })
+})
+
 describe('RgbLibWasmAdapter HTLC capability after connect', () => {
   async function connectWith(wallet: Record<string, unknown>) {
     const { registerWdkModule } = await import('../src/adapters/wdk/moduleLoader')
@@ -357,5 +439,33 @@ describe('RgbLibWasmAdapter HTLC capability after connect', () => {
   it('is reported on a build that ships them', async () => {
     const adapter = await connectWith({ psbtOpPrepare: async () => ({}) })
     expect(asRgbHtlcOperations(adapter)).not.toBeNull()
+  })
+
+  it('offers the lock read-back only with the consignment and script bindings', async () => {
+    const without = await connectWith({ psbtOpPrepare: async () => ({}), listTransfers: () => [] })
+    expect(typeof (without as any).rgbHtlcLockConsignment).toBe('undefined')
+
+    const { registerWdkModule } = await import('../src/adapters/wdk/moduleLoader')
+    registerWdkModule('@utexo/rgb-lib-wasm', () => ({
+      init: () => {},
+      restoreKeys: () => ({ mnemonic: 'm', masterFingerprint: 'aa', accountXpubVanilla: 'x1', accountXpubColored: 'x2' }),
+      scriptBufFromRecipientId: () => null,
+      Wallet: {
+        create: async () => ({
+          goOnline: async () => ({}),
+          psbtOpPrepare: async () => ({}),
+          listTransfers: () => [],
+          getConsignment: () => null,
+        }),
+      },
+    }))
+    const adapter = new RgbLibWasmAdapter()
+    await adapter.connect({
+      protocol: 'RGB_L1',
+      network: 'regtest',
+      mnemonic: 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about',
+      indexerUrl: 'http://indexer',
+    } as any)
+    expect(typeof (adapter as any).rgbHtlcLockConsignment).toBe('function')
   })
 })

@@ -12,7 +12,7 @@
  * adapter never touches fetch/URLs. No rgb-lib types cross the contract.
  */
 
-import { Address as BtcAddress, OutScript, NETWORK, TEST_NETWORK } from '@scure/btc-signer'
+import { Address as BtcAddress, OutScript, NETWORK, TEST_NETWORK, Transaction as BtcTransaction } from '@scure/btc-signer'
 import { hex } from '@scure/base'
 import { IProtocolAdapter, BaseProtocolConfig } from '../IProtocolAdapter'
 import type {
@@ -68,6 +68,7 @@ import {
   INSTANT_OFFER_OUTPUT_SATS,
   MARKET_FEE_MAX_SHARE,
   base64ToBytes,
+  bytesToBase64,
   instantOfferError,
   instantOffersUnsupported,
   normalizeListing,
@@ -414,6 +415,12 @@ export class RgbLibWasmAdapter
     // ("Lazy instance poisoned"). Queue every wallet call so they never overlap.
     this.account = serializeWasmAccount(rawWallet)
     this.exposeHtlcOperations(typeof rawWallet.psbtOpPrepare === 'function')
+    this.exposeLockConsignment(
+      typeof rawWallet.psbtOpPrepare === 'function' &&
+        typeof rawWallet.getConsignment === 'function' &&
+        typeof rawWallet.listTransfers === 'function' &&
+        typeof mod?.scriptBufFromRecipientId === 'function',
+    )
     this.exposeInstantOfferOperations(typeof rawWallet.presignSale === 'function')
     const skipConsistencyCheck = cfg.skipConsistencyCheck ?? false
     const goOnline = (evmChains: Record<string, unknown>) =>
@@ -1020,16 +1027,65 @@ export class RgbLibWasmAdapter
     const txid = typeof result?.txid === 'string' ? result.txid : ''
     if (!txid) throw new ProtocolError('HTLC lock send returned no txid', 'RGB_L1', 'SEND_ERROR')
     const rawVout = result?.vout
-    const vout = typeof rawVout === 'number' && Number.isInteger(rawVout) && rawVout >= 0 ? rawVout : undefined
-    const consignment =
+    let vout = typeof rawVout === 'number' && Number.isInteger(rawVout) && rawVout >= 0 ? rawVout : undefined
+    let consignment =
       typeof result?.consignment === 'string' && result.consignment.length > 0
         ? result.consignment
         : undefined
+    // Without a proxy the wallet's copy is the only one: read it back from the send.
+    if (consignment === undefined || vout === undefined) {
+      const stored = await this.lockFromSend(params.assetId, txid).catch(() => null)
+      consignment ??= stored?.consignment
+      vout ??= stored?.vout
+    }
     return {
       txid,
       ...(vout !== undefined ? { vout } : {}),
       ...(consignment !== undefined ? { consignment } : {}),
     }
+  }
+
+  async rgbHtlcLockConsignment(params: {
+    assetId: string
+    lockTxid: string
+  }): Promise<{ consignment: string; vout: number } | null> {
+    this.assertConnected()
+    if (!params.assetId || !params.lockTxid) {
+      throw new ProtocolError('A lock read-back needs an asset id and a lock txid', 'RGB_L1', 'INVALID_PARAMS')
+    }
+    return this.lockFromSend(params.assetId, params.lockTxid)
+  }
+
+  /** The consignment and HTLC output of this wallet's lock send, from its own transfer record. */
+  private async lockFromSend(assetId: string, lockTxid: string): Promise<{ consignment: string; vout: number } | null> {
+    const account = this.account as Record<string, any> | null
+    const scriptOf = this.wasmModule?.scriptBufFromRecipientId
+    if (typeof account?.listTransfers !== 'function' || typeof account?.getConsignment !== 'function') return null
+    if (typeof scriptOf !== 'function') return null
+    const raw: any = await account.listTransfers({ Id: assetId }, 'All')
+    const rows: any[] = Array.isArray(raw) ? raw : (raw?.transfers ?? [])
+    const sends = rows.filter((t) => t?.txid === lockTxid && String(t?.kind ?? '') === 'Send' && t?.recipientId)
+    for (const send of sends) {
+      const scriptHex: string | null = scriptOf(String(send.recipientId))
+      if (!scriptHex || !send.psbt) continue
+      const tx = BtcTransaction.fromPSBT(send.psbt instanceof Uint8Array ? send.psbt : new Uint8Array(send.psbt), {
+        allowUnknownOutputs: true,
+        allowUnknownInputs: true,
+      })
+      let vout = -1
+      for (let i = 0; i < tx.outputsLength; i++) {
+        const script = tx.getOutput(i).script
+        if (script && hex.encode(script) === scriptHex.toLowerCase()) {
+          vout = i
+          break
+        }
+      }
+      if (vout < 0) continue
+      const bytes: Uint8Array | null = await account.getConsignment(Number(send.idx))
+      if (!bytes || bytes.length === 0) continue
+      return { consignment: bytesToBase64(bytes), vout }
+    }
+    return null
   }
 
   async acceptRgbHtlcLock(params: {
@@ -1246,6 +1302,11 @@ export class RgbLibWasmAdapter
       evmChainId: text(raw.evmChainId ?? raw.evm_chain_id),
       bridgeContract: text(raw.bridgeContract ?? raw.bridge_contract),
     }
+  }
+
+  private exposeLockConsignment(available: boolean): void {
+    if (available) delete (this as Record<string, unknown>).rgbHtlcLockConsignment
+    else Object.defineProperty(this, 'rgbHtlcLockConsignment', { value: undefined, configurable: true, writable: true })
   }
 
   private exposeHtlcOperations(available: boolean): void {
