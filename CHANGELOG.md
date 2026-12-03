@@ -7,6 +7,17 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+### Fixed
+
+- RGB on-chain: `fundRgbHtlcLock` sends a lock with no transport endpoints as a
+  donation, so it is broadcast at send end instead of waiting for an ACK that
+  an out-of-band recipient never sends. A lock with a proxy still waits for its
+  ACK.
+- RGB on-chain: `acceptRgbHtlcLock` passes the lock output (`lockVout`, now
+  required with `consignment`) and the witness recipient to
+  `acceptHtlcConsignment`, which pins the transfer to that output, and registers
+  the accepted consignment as bytes.
+
 ## [1.0.0-beta.106] - 2026-12-03
 
 ### Added
