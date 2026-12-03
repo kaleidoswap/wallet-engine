@@ -7,6 +7,16 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+## [1.0.0-beta.105] - 2026-12-03
+
+### Changed
+
+- The `kaleidoswap` peer is now `^0.18.0`.
+- RGB HTLC locks take the maker's consignment directly: `fundRgbHtlcLock`
+  defaults to no transport endpoints and forwards an optional `vout` and
+  `consignment`, and `acceptRgbHtlcLock` accepts a base64 `consignment`. A
+  `consignmentEndpoint` still works.
+
 ### Fixed
 
 - RGB-L1: `sendBtcOnchain` and `createRgbUtxos` release the inputs their begin
