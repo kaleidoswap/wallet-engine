@@ -7,6 +7,19 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+### Added
+
+- RGB on-chain: `rgbHtlcLockConsignment({ assetId, lockTxid })` reads the
+  consignment and HTLC output of a lock this wallet funded back from its own
+  send record, so a host can hand a proxy-free lock to the maker, or refund
+  it, after losing the funding answer. Offered only on builds with the
+  consignment and script bindings.
+
+### Fixed
+
+- RGB on-chain: `fundRgbHtlcLock` fills a missing consignment or output from
+  the send record when the binding's send result does not carry them.
+
 ## [1.0.0-beta.105] - 2026-12-03
 
 ### Changed

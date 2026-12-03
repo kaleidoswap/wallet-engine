@@ -317,6 +317,12 @@ export interface IRgbHtlcOperations {
     feeRate?: number
   }): Promise<{ txid: string; vout?: number; consignment?: string }>
   /**
+   * The consignment (base64) and HTLC output of a lock this wallet funded, read
+   * back from its own send record; null when it holds none. Absent on builds
+   * that cannot read it back: a host should not fund a proxy-free lock there.
+   */
+  rgbHtlcLockConsignment?(params: { assetId: string; lockTxid: string }): Promise<{ consignment: string; vout: number } | null>
+  /**
    * Accept the counterparty's lock consignment for `recipientId` and register the
    * asset. `awaitingConfirmations` while the lock has fewer than `minConfirmations`.
    * Fails if the lock assigns anything other than `amount` of `assetId`.
