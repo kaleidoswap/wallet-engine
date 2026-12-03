@@ -19,7 +19,7 @@ const INSPECTION = {
 const EXPIRATION = Math.floor(Date.now() / 1000) + 86_400
 const INVOICE = 'rgb:USDT/blinded'
 const wasmModule = {
-  WasmInvoice: class {
+  Invoice: class {
     invoiceData() {
       return {
         recipientId: 'utxob:x',

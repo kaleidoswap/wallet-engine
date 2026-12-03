@@ -27,7 +27,7 @@ describe('AUDIT C-F9: toRgbNetwork unknown-network default', () => {
           accountXpubColored: 'xpub2',
         }
       },
-      WasmWallet: { create: async () => fakeWallet },
+      Wallet: { create: async () => fakeWallet },
     }))
 
     // FIXED (audit finding C-F9): an unrecognised network now fails closed

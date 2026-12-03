@@ -14,7 +14,7 @@ const INVOICES: Record<string, Record<string, unknown>> = {
   },
 }
 const wasmModule = {
-  WasmInvoice: class {
+  Invoice: class {
     constructor(private readonly invoice: string) {
       if (!INVOICES[invoice]) throw 'Invalid invoice'
     }

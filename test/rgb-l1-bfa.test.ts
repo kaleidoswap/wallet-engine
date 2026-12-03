@@ -11,12 +11,14 @@ async function connect(network: string, evmChains: unknown, goOnline: (opts: any
   registerWdkModule('@utexo/rgb-lib-wasm', () => ({
     init: () => {},
     restoreKeys: () => ({ mnemonic: 'm', masterFingerprint: 'fp', accountXpubVanilla: 'x1', accountXpubColored: 'x2' }),
-    WasmWallet: {
-      create: async (json: string) => {
-        seen.schemas = JSON.parse(json).supportedSchemas
+    Wallet: {
+      create: async (walletData: { supportedSchemas: string[] }) => {
+        seen.schemas = walletData.supportedSchemas
         return {
           goOnline: async (opts: any) => {
-            seen.calls.push(opts.evmChains)
+            // the bindings take a Map keyed by chain ID
+            expect(opts.evmChains).toBeInstanceOf(Map)
+            seen.calls.push(Object.fromEntries(opts.evmChains))
             return goOnline(opts)
           },
           getBtcBalance: async () => ({ vanilla: { settled: 1, spendable: 1 } }),
@@ -65,7 +67,7 @@ describe('RGB on-chain: BFA', () => {
 
   it('goes online without EVM chains when their endpoint is unusable', async () => {
     const { seen, error } = await connect('regtest', ANVIL, async (opts) => {
-      if (Object.keys(opts.evmChains).length) throw 'Invalid EVM RPC URL: connection refused'
+      if (opts.evmChains.size) throw 'Invalid EVM RPC URL: connection refused'
       return 'online'
     })
     expect(error).toBeUndefined()

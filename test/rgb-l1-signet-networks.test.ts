@@ -11,9 +11,9 @@ async function connectAs(network: string) {
       seen.keys = net
       return { mnemonic: 'm', masterFingerprint: 'fp', accountXpubVanilla: 'xpub1', accountXpubColored: 'xpub2' }
     },
-    WasmWallet: {
-      create: async (json: string) => {
-        seen.dataDir = JSON.parse(json).dataDir
+    Wallet: {
+      create: async (walletData: { dataDir: string }) => {
+        seen.dataDir = walletData.dataDir
         return { goOnline: async () => 'online' }
       },
     },

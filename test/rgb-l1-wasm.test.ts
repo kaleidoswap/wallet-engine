@@ -29,7 +29,7 @@ describe('RgbLibWasmAdapter', () => {
     },
   }
   const wasmModule = {
-    WasmInvoice: class {
+    Invoice: class {
       constructor(private readonly invoice: string) {
         if (!INVOICES[invoice]) throw 'Invalid invoice'
       }
@@ -109,8 +109,17 @@ describe('RgbLibWasmAdapter', () => {
   it('generates a blinded RGB invoice (Fungible assignment from the amount)', async () => {
     const calls: any[] = []
     const adapter = connected({
-      blindReceive: async (online: any, assetId: any, assignment: any, expiration: any, eps: any, minConf: any, enc: any) => {
-        calls.push({ online, assetId, assignment, expiration, eps, minConf, enc })
+      blindReceive: async (
+        online: any,
+        assetId: any,
+        assignment: any,
+        policy: any,
+        expiration: any,
+        eps: any,
+        minConf: any,
+        enc: any,
+      ) => {
+        calls.push({ online, assetId, assignment, policy, expiration, eps, minConf, enc })
         return { invoice: `rgb:inv:${assetId}`, recipientId: 'rid', publicKey: 'pk' }
       },
     })
@@ -120,6 +129,8 @@ describe('RgbLibWasmAdapter', () => {
     expect(inv.paymentHash).toBe('rid')
     expect(calls[0].online).toEqual({ _online: true })
     expect(calls[0].assignment).toEqual({ Fungible: 10 })
+    // the requested amount stays a hint
+    expect(calls[0].policy).toBe('Whatever')
     expect(calls[0].eps).toEqual(['rpc://proxy.example'])
     // rgb-lib takes an absolute expiration, not a duration.
     expect(calls[0].expiration).toBeGreaterThanOrEqual(before + 600)
@@ -447,11 +458,11 @@ describe('RgbLibWasmAdapter', () => {
     expect(await adapter.backup('pw')).toBe(bytes)
   })
 
-  it('restoreBackup forwards bytes + password positionally', async () => {
+  it('restoreBackup restores into the open wallet, forwarding bytes + password', async () => {
     const seen: any = {}
     const bytes = new Uint8Array([9, 9])
     const adapter = connected({
-      restoreBackup: (b: Uint8Array, pw: string) => {
+      restoreBackupInto: async (b: Uint8Array, pw: string) => {
         seen.b = b
         seen.pw = pw
       },
@@ -466,10 +477,10 @@ describe('RgbLibWasmAdapter', () => {
     expect(await adapter.backupInfo()).toEqual({ required: true })
   })
 
-  it('configureVssBackup forwards (serverUrl, storeId, signingKeyHex) positionally', async () => {
+  it('configureVssBackup forwards (serverUrl, storeId, signing key bytes) positionally', async () => {
     const seen: any = {}
     const adapter = connected({
-      configureVssBackup: (url: string, store: string, key: string) => {
+      configureVssBackup: (url: string, store: string, key: Uint8Array) => {
         seen.url = url
         seen.store = store
         seen.key = key
@@ -483,18 +494,18 @@ describe('RgbLibWasmAdapter', () => {
     expect(seen).toEqual({
       url: 'https://vss.kaleidoswap.com/vss',
       store: 'wallet-abc',
-      key: 'ab'.repeat(32),
+      key: new Uint8Array(32).fill(0xab),
     })
   })
 
   it('vssBackup normalizes a BigInt server version to a plain number', async () => {
-    const adapter = connected({ vssBackup: async () => 7n })
+    const adapter = connected({ backupToStore: async () => 7n })
     expect(await adapter.vssBackup()).toEqual({ serverVersion: 7 })
   })
 
-  it('vssBackupInfo maps snake_case + BigInt to camelCase, no BigInt', async () => {
+  it('vssBackupInfo drops the BigInt of the server version', async () => {
     const adapter = connected({
-      vssBackupInfo: async () => ({ backup_exists: true, server_version: 12n, backup_required: false }),
+      backupStoreInfo: async () => ({ backupExists: true, serverVersion: 12n, backupRequired: false }),
     })
     const info = await adapter.vssBackupInfo()
     expect(info).toEqual({ backupExists: true, serverVersion: 12, backupRequired: false })
@@ -503,7 +514,7 @@ describe('RgbLibWasmAdapter', () => {
 
   it('vssBackupInfo tolerates a missing server_version (null)', async () => {
     const adapter = connected({
-      vssBackupInfo: async () => ({ backup_exists: false, backup_required: true }),
+      backupStoreInfo: async () => ({ backupExists: false, serverVersion: null, backupRequired: true }),
     })
     expect(await adapter.vssBackupInfo()).toEqual({
       backupExists: false,
@@ -515,10 +526,10 @@ describe('RgbLibWasmAdapter', () => {
   it('vssRestoreBackup and disableVssBackup forward to the account', async () => {
     const seen: any = {}
     const adapter = connected({
-      vssRestoreBackup: async () => {
+      restoreFromStore: async () => {
         seen.restored = true
       },
-      disableVssBackup: () => {
+      disableBackupStore: () => {
         seen.disabled = true
       },
     })

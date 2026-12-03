@@ -66,8 +66,8 @@ describe('AUDIT C-F6: mainnet fee floor bypass', () => {
         accountXpubVanilla: 'xpub1',
         accountXpubColored: 'xpub2',
       }),
-      WasmWallet: { create: async () => fakeWallet },
-      WasmInvoice: class {
+      Wallet: { create: async () => fakeWallet },
+      Invoice: class {
         invoiceData() {
           return {
             recipientId: 'utxob:rcpt',

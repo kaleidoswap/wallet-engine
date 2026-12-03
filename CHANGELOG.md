@@ -7,6 +7,28 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+## [1.0.0-beta.104] - 2026-12-03
+
+### Changed
+
+- RGB on-chain needs `@kaleidoswap/rgb-lib-wasm` `^1.0.0-ks.10`, the fork
+  rebased on upstream dev, which the host injects under the
+  `@utexo/rgb-lib-wasm` name (the peer range is unchanged: npm has no ks
+  release under that name). The wallet is created with `Wallet.create`, invoices are decoded with
+  `Invoice`, the EVM chains go online as a `Map`, receives take the
+  `Whatever` amount policy (the requested amount stays a hint), the VSS backup
+  calls go through the backup store API with the signing key as bytes, and a
+  file backup is restored into the open wallet with `restoreBackupInto`. The
+  adapter's own methods do not change.
+
+### Fixed
+
+- An RGB on-chain wallet keeps checking an incoming transaction until it
+  confirms: the bitcoin that came with a received asset no longer stays
+  pending after the asset settles.
+- A wallet saved by rgb-lib-wasm 1.0.0-ks.9 or older opens with what it held
+  (rgb-lib-wasm moves it to its new IndexedDB key).
+
 ## [1.0.0-beta.103] - 2026-12-02
 
 ### Changed
