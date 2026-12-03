@@ -294,7 +294,7 @@ describe('RgbLibWasmAdapter HTLC capability after connect', () => {
     registerWdkModule('@utexo/rgb-lib-wasm', () => ({
       init: () => {},
       restoreKeys: () => ({ mnemonic: 'm', masterFingerprint: 'aa', accountXpubVanilla: 'x1', accountXpubColored: 'x2' }),
-      WasmWallet: { create: async () => ({ goOnline: async () => ({}), ...wallet }) },
+      Wallet: { create: async () => ({ goOnline: async () => ({}), ...wallet }) },
     }))
     const adapter = new RgbLibWasmAdapter()
     await adapter.connect({

@@ -390,11 +390,12 @@ export class RgbLibWasmAdapter
       bitcoinNetwork: rgbNetwork,
       databaseType: 'Sqlite', // the enum value the wasm build accepts; IndexedDB is the actual backing
       maxAllocationsPerUtxo: cfg.maxAllocationsPerUtxo ?? 5,
+      allowRecklessSchemas: false,
       // rgb-lib rejects the IFA and BFA schemas on mainnet (CannotUseSchemaOnMainnet),
-      // which makes WasmWallet.create throw; builds without UDA/CFA reject those names.
+      // which makes Wallet.create throw; builds without UDA/CFA reject those names.
       supportedSchemas: [
         ...(rgbNetwork === 'Mainnet' ? ['Nia'] : ['Nia', 'Ifa', 'Bfa']),
-        ...(typeof mod.WasmWallet?.prototype?.issueAssetUda === 'function' ? ['Uda', 'Cfa'] : []),
+        ...(typeof mod.Wallet?.prototype?.issueAssetUda === 'function' ? ['Uda', 'Cfa'] : []),
       ],
     }
     const walletKeys = {
@@ -406,8 +407,9 @@ export class RgbLibWasmAdapter
       vanillaKeychain: null,
     }
 
-    const WasmWallet = mod.WasmWallet
-    const rawWallet = await WasmWallet.create(JSON.stringify(walletData), JSON.stringify(walletKeys))
+    // Opens the wallet saved under the data dir, moving one saved by rgb-lib-wasm
+    // 1.0.0-ks.9 or older to its current key first.
+    const rawWallet = await mod.Wallet.create(walletData, walletKeys)
     // Not reentrant: an op starting mid-flight corrupts thread-locals and panics
     // ("Lazy instance poisoned"). Queue every wallet call so they never overlap.
     this.account = serializeWasmAccount(rawWallet)
@@ -421,7 +423,8 @@ export class RgbLibWasmAdapter
         failedWitnessReceiveGraceSecs: FAILED_WITNESS_RECEIVE_GRACE_SECS,
         vanillaSyncLookback: VANILLA_SYNC_LOOKBACK,
         proxyAuthKeys: {},
-        evmChains,
+        // rgb-lib-wasm takes the chains as a Map keyed by chain ID
+        evmChains: new Map(Object.entries(evmChains).map(([chainId, chain]) => [Number(chainId), chain])),
       })
     const evmChains = rgbNetwork === 'Mainnet' ? {} : toRgbLibEvmChains(cfg.evmChains)
     try {
@@ -932,6 +935,8 @@ export class RgbLibWasmAdapter
       this.online,
       opts.assetId ?? null,
       assignment,
+      // the requested amount is a hint, as before rgb-lib-wasm took a policy
+      'Whatever',
       expirationTimestamp,
       this.transportEndpoints,
       opts.minConfirmations ?? 1,
@@ -1675,7 +1680,7 @@ export class RgbLibWasmAdapter
   private parseInvoiceRecipient(invoice: string): InvoiceRecipient {
     let data: any
     try {
-      data = new this.wasmModule.WasmInvoice(invoice).invoiceData()
+      data = new this.wasmModule.Invoice(invoice).invoiceData()
     } catch (e) {
       throw new ProtocolError(`Invalid RGB invoice: ${errorMessage(e)}`, 'RGB_L1', 'INVALID_REQUEST')
     }
@@ -1918,7 +1923,7 @@ export class RgbLibWasmAdapter
   /** Restore wallet state from encrypted backup bytes produced by {@link backup}. */
   async restoreBackup(params: { backupBytes: Uint8Array; password: string }): Promise<void> {
     this.assertConnected()
-    await this.account.restoreBackup(params.backupBytes, params.password)
+    await this.account.restoreBackupInto(params.backupBytes, params.password)
     await this.flushState()
   }
 
@@ -1935,13 +1940,13 @@ export class RgbLibWasmAdapter
     signingKeyHex: string
   }): Promise<void> {
     this.assertConnected()
-    await this.account.configureVssBackup(params.serverUrl, params.storeId, params.signingKeyHex)
+    await this.account.configureVssBackup(params.serverUrl, params.storeId, hex.decode(params.signingKeyHex))
   }
 
   /** Disable VSS (cloud) backup for this wallet. */
   async disableVssBackup(): Promise<void> {
     this.assertConnected()
-    await this.account.disableVssBackup()
+    await this.account.disableBackupStore()
   }
 
   /** Upload an encrypted backup to the configured VSS server. Returns the new server version. */
@@ -1949,7 +1954,7 @@ export class RgbLibWasmAdapter
     this.assertConnected()
     // rgb-lib returns the raw server version (may be a BigInt) — normalize so it
     // survives structured-clone across the extension's SW message boundary.
-    const raw = await this.account.vssBackup()
+    const raw = await this.account.backupToStore()
     return { serverVersion: raw != null ? toFiniteNumber(raw) : null }
   }
 
@@ -1960,7 +1965,7 @@ export class RgbLibWasmAdapter
     backupRequired: boolean
   }> {
     this.assertConnected()
-    const raw = (await this.account.vssBackupInfo()) as Record<string, unknown> | null
+    const raw = (await this.account.backupStoreInfo()) as Record<string, unknown> | null
     return {
       backupExists: Boolean(raw?.backupExists ?? raw?.backup_exists),
       serverVersion: (raw?.serverVersion ?? raw?.server_version) != null
@@ -1973,7 +1978,7 @@ export class RgbLibWasmAdapter
   /** Download and restore wallet state from the configured VSS server. */
   async vssRestoreBackup(): Promise<void> {
     this.assertConnected()
-    await this.account.vssRestoreBackup()
+    await this.account.restoreFromStore()
     await this.flushState()
   }
 

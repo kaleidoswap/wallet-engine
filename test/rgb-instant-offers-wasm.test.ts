@@ -242,8 +242,8 @@ describe('RgbLibWasmAdapter instant offers', () => {
     expect(begin[8]).toEqual([{ script: FEE_SCRIPT, sats: 1000 }])
     expect(begin[9]).toEqual({})
     const receive = calls.find((c) => c[0] === 'receive')
-    expect(receive.slice(2, 4)).toEqual([ASSET, { Fungible: 300 }])
-    expect(receive[6]).toBe(3)
+    expect(receive.slice(2, 5)).toEqual([ASSET, { Fungible: 300 }, 'Whatever'])
+    expect(receive[7]).toBe(3)
 
     const done = await adapter.completeInstantOfferPurchase({ purchaseId: purchase.purchaseId })
     expect(done).toEqual({ txid: 'cc'.repeat(32) })
