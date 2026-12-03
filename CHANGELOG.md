@@ -7,6 +7,8 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+## [1.0.0-beta.104] - 2026-12-03
+
 ### Changed
 
 - RGB on-chain needs `@kaleidoswap/rgb-lib-wasm` `^1.0.0-ks.10`, the fork
