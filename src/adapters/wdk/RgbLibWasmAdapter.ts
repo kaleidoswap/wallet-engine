@@ -202,6 +202,17 @@ function htlcUnsupported(): ProtocolError {
   )
 }
 
+/**
+ * The consignment to register after an HTLC accept, as bytes: the binding echoes it as bytes or
+ * hex, and the counterparty's copy is base64.
+ */
+function htlcConsignmentBytes(accepted: unknown, handedBase64?: string): Uint8Array {
+  if (accepted instanceof Uint8Array) return accepted
+  if (typeof accepted === 'string' && /^(?:[0-9a-fA-F]{2})+$/.test(accepted)) return hex.decode(accepted.toLowerCase())
+  if (handedBase64) return base64ToBytes(handedBase64)
+  throw new ProtocolError('HTLC lock accept returned no consignment to register', 'RGB_L1', 'INTERNAL')
+}
+
 /** The IRgbHtlcOperations methods that need the PSBT-operation bindings. */
 const HTLC_METHODS = [
   'fundRgbHtlcLock',
@@ -1023,6 +1034,9 @@ export class RgbLibWasmAdapter
     const result = await this.sendRecipients({ [params.assetId]: [recipient] }, {
       feeRate: params.feeRate,
       minConfirmations: params.minConfirmations,
+      // An out-of-band recipient never ACKs through a proxy: a non-donation send would wait
+      // for it forever. The HTLC's refund leaf, not an ACK, covers a maker that refuses the lock.
+      donation: transportEndpoints.length === 0,
     })
     const txid = typeof result?.txid === 'string' ? result.txid : ''
     if (!txid) throw new ProtocolError('HTLC lock send returned no txid', 'RGB_L1', 'SEND_ERROR')
@@ -1107,11 +1121,17 @@ export class RgbLibWasmAdapter
     let accepted: any
     if (params.consignment) {
       this.requireHtlcBinding('acceptHtlcConsignment')
+      if (!Number.isInteger(params.lockVout) || (params.lockVout as number) < 0) {
+        throw new ProtocolError('A lock consignment is accepted only with its lock output (lockVout)', 'RGB_L1', 'INVALID_PARAMS')
+      }
       try {
+        // rgb-lib pins the transfer to output `lockVout` of `lockTxid`, which must pay `recipientId`.
         accepted = await this.account.acceptHtlcConsignment(
           this.online,
           params.consignment,
           params.lockTxid,
+          params.lockVout,
+          params.recipientId,
           params.blinding,
           params.minConfirmations,
           expected,
@@ -1151,7 +1171,7 @@ export class RgbLibWasmAdapter
         'INVALID_PARAMS',
       )
     }
-    await this.account.saveNewAsset(this.online, accepted.consignment ?? params.consignment, params.lockTxid)
+    await this.account.saveNewAsset(this.online, htlcConsignmentBytes(accepted?.consignment, params.consignment), params.lockTxid)
     await this.flushState()
     return { status: 'accepted' }
   }

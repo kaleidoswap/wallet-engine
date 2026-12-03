@@ -88,11 +88,39 @@ describe('RgbLibWasmAdapter HTLC operations', () => {
       { _online: true },
       LOCK.consignment,
       LOCK_TXID,
+      0,
+      'wvout:abc',
       LOCK.blinding,
       1,
       { assetId: ASSET, assetSchema: 'Nia', assignment: { Fungible: 5_000_000 } },
     ])
-    expect(calls[1]).toEqual(['save', { _online: true }, 'c0ffee', LOCK_TXID])
+    expect(calls[1]).toEqual(['save', { _online: true }, hex.decode('c0ffee'), LOCK_TXID])
+  })
+
+  it('registers the handed-over consignment as bytes when the binding echoes none', async () => {
+    const calls: any[] = []
+    const adapter = connected({
+      acceptHtlcConsignment: async () => ({ assignments: [{ Fungible: 5_000_000 }] }),
+      saveNewAsset: async (...args: any[]) => calls.push(args),
+    })
+    await adapter.acceptRgbHtlcLock(LOCK)
+    expect(calls[0][1]).toEqual(base64.decode(LOCK.consignment))
+  })
+
+  it.each([
+    ['no lock output', undefined],
+    ['a negative lock output', -1],
+    ['a fractional lock output', 1.5],
+  ])('refuses a consignment with %s before calling rgb-lib', async (_label, lockVout) => {
+    let called = false
+    const adapter = connected({
+      acceptHtlcConsignment: async () => {
+        called = true
+        return { assignments: [{ Fungible: 5_000_000 }] }
+      },
+    })
+    await expect(adapter.acceptRgbHtlcLock({ ...LOCK, lockVout })).rejects.toMatchObject({ code: 'INVALID_PARAMS' })
+    expect(called).toBe(false)
   })
 
   it('accepts a legacy proxy lock with fetchAndAcceptTransferByRecipientId', async () => {
@@ -115,7 +143,7 @@ describe('RgbLibWasmAdapter HTLC operations', () => {
       1,
       { assetId: ASSET, assetSchema: 'Nia', assignment: { Fungible: 5_000_000 } },
     ])
-    expect(calls[1]).toEqual(['save', { _online: true }, 'c0ffee', LOCK_TXID])
+    expect(calls[1]).toEqual(['save', { _online: true }, hex.decode('c0ffee'), LOCK_TXID])
   })
 
   it('reports a lock without enough confirmations as awaiting', async () => {
@@ -303,6 +331,7 @@ describe('RgbLibWasmAdapter.fundRgbHtlcLock', () => {
     expect(recipient.assignment).toEqual({ Fungible: 5_000_000 })
     expect(recipient.witnessData).toEqual({ amountSat: '1000', amount_sat: '1000', blinding: '18446744073709551557' })
     expect(recipient.transportEndpoints).toEqual(['rpcs://maker.example/json-rpc'])
+    // a proxy recipient ACKs through the proxy before the lock is broadcast
     expect(seen[0].donation).toBe(false)
     expect(seen[0].minConf).toBe(1)
   })
@@ -311,6 +340,8 @@ describe('RgbLibWasmAdapter.fundRgbHtlcLock', () => {
     const seen: any[] = []
     await sender(seen).fundRgbHtlcLock({ ...FUND, transportEndpoints: undefined })
     expect(seen[0].map[ASSET][0].transportEndpoints).toEqual([])
+    // no proxy to ACK through: broadcast at send end, as the maker's own lock does
+    expect(seen[0].donation).toBe(true)
   })
 
   it.each([
