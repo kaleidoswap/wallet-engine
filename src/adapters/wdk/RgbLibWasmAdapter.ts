@@ -202,14 +202,10 @@ function htlcUnsupported(): ProtocolError {
   )
 }
 
-/**
- * The consignment to register after an HTLC accept, as bytes: the binding echoes it as bytes or
- * hex, and the counterparty's copy is base64.
- */
-function htlcConsignmentBytes(accepted: unknown, handedBase64?: string): Uint8Array {
+/** The consignment a legacy HTLC accept echoes (bytes or hex), as bytes for saveNewAsset. */
+function htlcConsignmentBytes(accepted: unknown): Uint8Array {
   if (accepted instanceof Uint8Array) return accepted
   if (typeof accepted === 'string' && /^(?:[0-9a-fA-F]{2})+$/.test(accepted)) return hex.decode(accepted.toLowerCase())
-  if (handedBase64) return base64ToBytes(handedBase64)
   throw new ProtocolError('HTLC lock accept returned no consignment to register', 'RGB_L1', 'INTERNAL')
 }
 
@@ -428,9 +424,10 @@ export class RgbLibWasmAdapter
     this.exposeHtlcOperations(typeof rawWallet.psbtOpPrepare === 'function')
     this.exposeLockConsignment(
       typeof rawWallet.psbtOpPrepare === 'function' &&
-        typeof rawWallet.getConsignment === 'function' &&
-        typeof rawWallet.listTransfers === 'function' &&
-        typeof mod?.scriptBufFromRecipientId === 'function',
+        (typeof rawWallet.getOutOfBandTransfer === 'function' ||
+          (typeof rawWallet.getConsignment === 'function' &&
+            typeof rawWallet.listTransfers === 'function' &&
+            typeof mod?.scriptBufFromRecipientId === 'function')),
     )
     this.exposeInstantOfferOperations(typeof rawWallet.presignSale === 'function')
     const skipConsistencyCheck = cfg.skipConsistencyCheck ?? false
@@ -1048,7 +1045,7 @@ export class RgbLibWasmAdapter
         : undefined
     // Without a proxy the wallet's copy is the only one: read it back from the send.
     if (consignment === undefined || vout === undefined) {
-      const stored = await this.lockFromSend(params.assetId, txid).catch(() => null)
+      const stored = await this.lockFromSend(params.assetId, txid, params.recipientId).catch(() => null)
       consignment ??= stored?.consignment
       vout ??= stored?.vout
     }
@@ -1070,9 +1067,17 @@ export class RgbLibWasmAdapter
     return this.lockFromSend(params.assetId, params.lockTxid)
   }
 
-  /** The consignment and HTLC output of this wallet's lock send, from its own transfer record. */
-  private async lockFromSend(assetId: string, lockTxid: string): Promise<{ consignment: string; vout: number } | null> {
+  /** The consignment and HTLC output of this wallet's lock send, from its own records. */
+  private async lockFromSend(
+    assetId: string,
+    lockTxid: string,
+    recipientId?: string,
+  ): Promise<{ consignment: string; vout: number } | null> {
     const account = this.account as Record<string, any> | null
+    if (typeof account?.getOutOfBandTransfer === 'function') {
+      const sent = await this.outOfBandLock(assetId, lockTxid, recipientId)
+      if (sent) return sent
+    }
     const scriptOf = this.wasmModule?.scriptBufFromRecipientId
     if (typeof account?.listTransfers !== 'function' || typeof account?.getConsignment !== 'function') return null
     if (typeof scriptOf !== 'function') return null
@@ -1100,6 +1105,31 @@ export class RgbLibWasmAdapter
       return { consignment: bytesToBase64(bytes), vout }
     }
     return null
+  }
+
+  /** The kept consignment of an out-of-band lock send, with the output of its HTLC recipient. */
+  private async outOfBandLock(
+    assetId: string,
+    lockTxid: string,
+    recipientId?: string,
+  ): Promise<{ consignment: string; vout: number } | null> {
+    let sent: any
+    try {
+      sent = await this.account.getOutOfBandTransfer(lockTxid, assetId)
+    } catch {
+      return null // not an out-of-band send of this wallet
+    }
+    const consignment = typeof sent?.consignment === 'string' && sent.consignment.length > 0 ? sent.consignment : null
+    const recipients: any[] = Array.isArray(sent?.recipients) ? sent.recipients : []
+    // An HTLC lock pays one recipient; with several, only the caller's recipient tells them apart.
+    const paid = recipientId
+      ? recipients.find((r) => r?.recipientId === recipientId)
+      : recipients.length === 1
+        ? recipients[0]
+        : undefined
+    const vout = paid?.vout
+    if (!consignment || typeof vout !== 'number' || !Number.isInteger(vout) || vout < 0) return null
+    return { consignment, vout }
   }
 
   async acceptRgbHtlcLock(params: {
@@ -1171,13 +1201,24 @@ export class RgbLibWasmAdapter
         'INVALID_PARAMS',
       )
     }
-    await this.account.saveNewAsset(this.online, htlcConsignmentBytes(accepted?.consignment, params.consignment), params.lockTxid)
+    // acceptHtlcConsignment registers the asset itself; saveNewAsset refuses an asset already known.
+    if (!params.consignment) {
+      await this.account.saveNewAsset(this.online, htlcConsignmentBytes(accepted?.consignment), params.lockTxid)
+    }
     await this.flushState()
     return { status: 'accepted' }
   }
 
   async rgbHtlcPayoutAddress(params?: { assetId?: string }): Promise<{ address: string; recipientId: string }> {
     this.assertConnected()
+    if (this.paysHtlcToColoredAddress()) {
+      // The apply of the spend credits an output of the colored keychain: no receive to settle.
+      const address: string = await this.account.getColoredAddress()
+      const toRecipientId = this.wasmModule?.recipientIdFromScriptBuf
+      const scriptHex = hex.encode(OutScript.encode(BtcAddress(btcNetworkFor(this.rgbNetwork)).decode(address)))
+      const recipientId = typeof toRecipientId === 'function' ? String(toRecipientId(scriptHex, this.rgbNetwork)) : ''
+      return { address, recipientId }
+    }
     if (typeof this.wasmModule?.scriptBufFromRecipientId !== 'function') throw htlcUnsupported()
     if (this.transportEndpoints.length === 0) {
       // rgb-lib-wasm settles the payout receive through its transport endpoint.
@@ -1263,6 +1304,8 @@ export class RgbLibWasmAdapter
     status: 'provided' | 'alreadyProvided'
   }> {
     this.assertConnected()
+    // A payout to the colored keychain is credited by the apply: there is no receive to hand it to.
+    if (this.paysHtlcToColoredAddress()) return { status: 'alreadyProvided' }
     this.requireHtlcBinding('psbtOpProvideReceiveConsignment')
     try {
       await this.account.psbtOpProvideReceiveConsignment(this.online, params.operationId, params.assetId)
@@ -1322,6 +1365,10 @@ export class RgbLibWasmAdapter
       evmChainId: text(raw.evmChainId ?? raw.evm_chain_id),
       bridgeContract: text(raw.bridgeContract ?? raw.bridge_contract),
     }
+  }
+
+  private paysHtlcToColoredAddress(): boolean {
+    return typeof (this.account as Record<string, unknown> | null)?.getColoredAddress === 'function'
   }
 
   private exposeLockConsignment(available: boolean): void {

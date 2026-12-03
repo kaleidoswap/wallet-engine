@@ -1,9 +1,10 @@
 import { describe, it, expect } from 'vitest'
 import { base64, hex } from '@scure/base'
-import { Transaction, OutScript, p2wpkh } from '@scure/btc-signer'
+import { Transaction, OutScript, p2wpkh, Address } from '@scure/btc-signer'
 import { RgbLibWasmAdapter } from '../src/adapters/wdk/RgbLibWasmAdapter'
 import { asRgbHtlcOperations } from '../src/adapters/IProtocolAdapter'
 
+const TEST_NETWORK_REGTEST = { bech32: 'bcrt', pubKeyHash: 0x6f, scriptHash: 0xc4, wif: 0xef }
 const ASSET = 'rgb:2dkSTbr-jFhznbPmo-TQafzswCN-av4gTsJjX-ttx6CNou5-M98k8Zd'
 const LOCK_TXID = 'aa'.repeat(32)
 const PUBKEY = hex.decode('0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798')
@@ -73,7 +74,7 @@ describe('RgbLibWasmAdapter HTLC operations', () => {
     ).rejects.toMatchObject(notSupported)
   })
 
-  it('accepts a lock consignment directly via acceptHtlcConsignment and registers the asset', async () => {
+  it('accepts a lock consignment via acceptHtlcConsignment, which registers the asset itself', async () => {
     const calls: any[] = []
     const adapter = connected({
       acceptHtlcConsignment: async (...args: any[]) => {
@@ -94,17 +95,8 @@ describe('RgbLibWasmAdapter HTLC operations', () => {
       1,
       { assetId: ASSET, assetSchema: 'Nia', assignment: { Fungible: 5_000_000 } },
     ])
-    expect(calls[1]).toEqual(['save', { _online: true }, hex.decode('c0ffee'), LOCK_TXID])
-  })
-
-  it('registers the handed-over consignment as bytes when the binding echoes none', async () => {
-    const calls: any[] = []
-    const adapter = connected({
-      acceptHtlcConsignment: async () => ({ assignments: [{ Fungible: 5_000_000 }] }),
-      saveNewAsset: async (...args: any[]) => calls.push(args),
-    })
-    await adapter.acceptRgbHtlcLock(LOCK)
-    expect(calls[0][1]).toEqual(base64.decode(LOCK.consignment))
+    // saveNewAsset refuses an asset the wallet already holds
+    expect(calls).toHaveLength(1)
   })
 
   it.each([
@@ -443,6 +435,80 @@ describe('RgbLibWasmAdapter.rgbHtlcLockConsignment', () => {
   })
 })
 
+describe('RgbLibWasmAdapter HTLC on a build with out-of-band locks and colored payouts', () => {
+  const OOB = { consignment: 'Y29uc2lnbm1lbnQ=', txid: LOCK_TXID, recipients: [{ recipientId: 'wvout:maker', vout: 2 }] }
+
+  it('reads a lock back from the out-of-band send record', async () => {
+    const seen: any[] = []
+    const adapter = connected({
+      getOutOfBandTransfer: async (...args: any[]) => {
+        seen.push(args)
+        return OOB
+      },
+    })
+    expect(await adapter.rgbHtlcLockConsignment({ assetId: ASSET, lockTxid: LOCK_TXID })).toEqual({
+      consignment: OOB.consignment,
+      vout: 2,
+    })
+    expect(seen).toEqual([[LOCK_TXID, ASSET]])
+  })
+
+  it('picks the HTLC recipient of the funding send among several', async () => {
+    const adapter = connected(
+      {
+        sync: async () => {},
+        refresh: async () => ({}),
+        psbtOpPrepare: async () => ({}),
+        sendBegin: async () => ({ psbt: 'unsigned' }),
+        signPsbt: (p: string) => `signed:${p}`,
+        sendEnd: async () => ({ txid: LOCK_TXID }),
+        getOutOfBandTransfer: async () => ({
+          ...OOB,
+          recipients: [
+            { recipientId: 'wvout:other', vout: 0 },
+            { recipientId: 'wvout:maker', vout: 3 },
+          ],
+        }),
+      },
+    )
+    expect(
+      await adapter.fundRgbHtlcLock({ assetId: ASSET, amount: 5_000_000, recipientId: 'wvout:maker', blinding: '42', htlcSat: 1_000 }),
+    ).toEqual({ txid: LOCK_TXID, vout: 3, consignment: OOB.consignment })
+  })
+
+  it.each([
+    ['an unknown send', async () => { throw 'Not found' }],
+    ['no consignment', async () => ({ ...OOB, consignment: '' })],
+    ['several recipients and none named', async () => ({ ...OOB, recipients: [...OOB.recipients, { recipientId: 'wvout:x', vout: 0 }] })],
+  ])('returns null for %s', async (_label, getOutOfBandTransfer) => {
+    const adapter = connected({ getOutOfBandTransfer })
+    expect(await adapter.rgbHtlcLockConsignment({ assetId: ASSET, lockTxid: LOCK_TXID })).toBeNull()
+  })
+
+  it('pays a claim to a colored address and needs no receive handover', async () => {
+    const script = OutScript.encode({ type: 'tr', pubkey: PUBKEY.subarray(1) })
+    const address = Address(TEST_NETWORK_REGTEST).encode(OutScript.decode(script))
+    let provided = false
+    const adapter = connected(
+      {
+        getColoredAddress: async () => address,
+        psbtOpProvideReceiveConsignment: async () => {
+          provided = true
+        },
+      },
+      { wasmModule: { recipientIdFromScriptBuf: (s: string, n: string) => `rid:${n}:${s}` } },
+    )
+    expect(await adapter.rgbHtlcPayoutAddress({ assetId: ASSET })).toEqual({
+      address,
+      recipientId: `rid:Regtest:${hex.encode(script)}`,
+    })
+    expect(await adapter.provideRgbHtlcReceive({ operationId: 'op1', assetId: ASSET, txid: LOCK_TXID })).toEqual({
+      status: 'alreadyProvided',
+    })
+    expect(provided).toBe(false)
+  })
+})
+
 describe('RgbLibWasmAdapter HTLC capability after connect', () => {
   async function connectWith(wallet: Record<string, unknown>) {
     const { registerWdkModule } = await import('../src/adapters/wdk/moduleLoader')
@@ -470,6 +536,11 @@ describe('RgbLibWasmAdapter HTLC capability after connect', () => {
   it('is reported on a build that ships them', async () => {
     const adapter = await connectWith({ psbtOpPrepare: async () => ({}) })
     expect(asRgbHtlcOperations(adapter)).not.toBeNull()
+  })
+
+  it('offers the lock read-back with the out-of-band transfer binding', async () => {
+    const adapter = await connectWith({ psbtOpPrepare: async () => ({}), getOutOfBandTransfer: () => null })
+    expect(typeof (adapter as any).rgbHtlcLockConsignment).toBe('function')
   })
 
   it('offers the lock read-back only with the consignment and script bindings', async () => {
