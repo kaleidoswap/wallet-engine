@@ -7,6 +7,8 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+## [1.0.0-beta.106] - 2026-12-03
+
 ### Added
 
 - RGB on-chain: `rgbHtlcLockConsignment({ assetId, lockTxid })` reads the
