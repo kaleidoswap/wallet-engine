@@ -7,6 +7,8 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+## [1.0.0-beta.107] - 2026-12-03
+
 ### Fixed
 
 - RGB on-chain: `fundRgbHtlcLock` sends a lock with no transport endpoints as a
