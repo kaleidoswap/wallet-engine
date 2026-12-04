@@ -286,7 +286,7 @@ describe('RgbLibWasmAdapter', () => {
     expect(seen.map['rgb:USDT'][0]).toMatchObject({
       recipientId: 'bcrt:wvout:w',
       encryption: 'Optional',
-      witnessData: { amountSat: '1200', blinding: null },
+      witnessData: { amountSat: 1200, blinding: null },
     })
   })
 

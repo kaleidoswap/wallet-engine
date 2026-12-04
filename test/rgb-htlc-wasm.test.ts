@@ -340,7 +340,8 @@ describe('RgbLibWasmAdapter.fundRgbHtlcLock', () => {
     const recipient = seen[0].map[ASSET][0]
     expect(recipient.recipientId).toBe('wvout:maker')
     expect(recipient.assignment).toEqual({ Fungible: 5_000_000 })
-    expect(recipient.witnessData).toEqual({ amountSat: '1000', amount_sat: '1000', blinding: '18446744073709551557' })
+    expect(recipient.witnessData).toEqual({ amountSat: 1000, blinding: 18446744073709551557n })
+    expect(recipient.encryption).toBe('Required')
     expect(recipient.transportEndpoints).toEqual(['rpcs://maker.example/json-rpc'])
     // a proxy recipient ACKs through the proxy before the lock is broadcast
     expect(seen[0].donation).toBe(false)
@@ -351,6 +352,7 @@ describe('RgbLibWasmAdapter.fundRgbHtlcLock', () => {
     const seen: any[] = []
     await sender(seen).fundRgbHtlcLock({ ...FUND, transportEndpoints: undefined })
     expect(seen[0].map[ASSET][0].transportEndpoints).toEqual([])
+    expect(seen[0].map[ASSET][0].encryption).toBe('Unsupported')
     // no proxy to ACK through: broadcast at send end, as the maker's own lock does
     expect(seen[0].donation).toBe(true)
   })

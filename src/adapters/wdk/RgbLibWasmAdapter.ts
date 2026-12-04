@@ -1020,16 +1020,15 @@ export class RgbLibWasmAdapter
     // Proxy 1.0 / kaleidoswap 0.18+: witness sends with a caller blinding carry
     // no transport endpoints; the consignment is handed directly to the maker.
     const transportEndpoints = params.transportEndpoints ? [...params.transportEndpoints] : []
-    const sat = String(params.htlcSat)
-    const witnessData = { amountSat: sat, amount_sat: sat, blinding: params.blinding }
+    // The binding reads u64s as a BigInt or a safe Number: the blinding needs the BigInt.
+    const witnessData = { amountSat: params.htlcSat, blinding: BigInt(params.blinding) }
     const recipient = {
       recipientId: params.recipientId,
-      recipient_id: params.recipientId,
       assignment: { Fungible: params.amount },
       witnessData,
-      witness_data: witnessData,
       transportEndpoints,
-      transport_endpoints: transportEndpoints,
+      // An out-of-band recipient has no key to encrypt to, as the maker's own lock.
+      encryption: transportEndpoints.length === 0 ? 'Unsupported' : 'Required',
     }
     const result = await this.sendRecipients({ [params.assetId]: [recipient] }, {
       feeRate: params.feeRate,
@@ -1825,12 +1824,12 @@ export class RgbLibWasmAdapter
       if (wd.blinding != null) {
         throw new ProtocolError('A witness send cannot choose its blinding', 'RGB_L1', 'INVALID_REQUEST')
       }
-      // rgb-lib-wasm deserializes witness amounts through serde_json::Number,
-      // which rejects integer-valued JS numbers; a decimal string is exact.
-      recipient.witnessData = {
-        amountSat: String(Math.round(Number(wd.amountSat ?? wd.amount_sat ?? 0))),
-        blinding: null,
+      // The binding reads a u64 as a BigInt or a safe Number, not a string.
+      const amountSat = Math.round(Number(wd.amountSat ?? wd.amount_sat ?? 0))
+      if (!Number.isSafeInteger(amountSat) || amountSat <= 0) {
+        throw new ProtocolError('Witness amount must be a positive integer of sats', 'RGB_L1', 'INVALID_PARAMS')
       }
+      recipient.witnessData = { amountSat, blinding: null }
     }
     return {
       recipientMap: { [token]: [recipient] },
