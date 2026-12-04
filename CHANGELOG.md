@@ -7,6 +7,8 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+## [1.0.0-beta.109] - 2026-12-04
+
 ### Added
 
 - RGB on-chain: `acceptRgbHtlcLock` takes an optional `assetSchema` (`Nia`,
