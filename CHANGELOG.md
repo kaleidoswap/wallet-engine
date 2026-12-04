@@ -7,6 +7,12 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+### Added
+
+- RGB on-chain: `acceptRgbHtlcLock` takes an optional `assetSchema` (`Nia`,
+  `Ifa` or `Bfa`; default `Nia`), so a lock of a BFA asset such as bridged USDT
+  is checked against its own schema.
+
 ## [1.0.0-beta.108] - 2026-12-04
 
 ### Changed

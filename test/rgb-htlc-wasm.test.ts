@@ -138,6 +138,25 @@ describe('RgbLibWasmAdapter HTLC operations', () => {
     expect(calls[1]).toEqual(['save', { _online: true }, hex.decode('c0ffee'), LOCK_TXID])
   })
 
+  it('checks a lock against the schema the caller names', async () => {
+    const calls: any[] = []
+    const adapter = connected({
+      acceptHtlcConsignment: async (...args: any[]) => {
+        calls.push(args)
+        return { consignment: 'c0ffee', assignments: [{ Fungible: 5_000_000 }] }
+      },
+    })
+    await adapter.acceptRgbHtlcLock({ ...LOCK, assetSchema: 'Bfa' })
+    expect(calls[0][7]).toEqual({ assetId: ASSET, assetSchema: 'Bfa', assignment: { Fungible: 5_000_000 } })
+  })
+
+  it('refuses a non-fungible schema for a lock', async () => {
+    const adapter = connected({ acceptHtlcConsignment: async () => ({ assignments: [] }) })
+    await expect(adapter.acceptRgbHtlcLock({ ...LOCK, assetSchema: 'Uda' as any })).rejects.toMatchObject({
+      code: 'INVALID_PARAMS',
+    })
+  })
+
   it('reports a lock without enough confirmations as awaiting', async () => {
     let saved = false
     const adapter = connected({
