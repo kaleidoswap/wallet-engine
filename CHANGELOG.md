@@ -7,6 +7,15 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+## [1.0.0-beta.110] - 2026-12-04
+
+### Fixed
+
+- RGB on-chain: witness sends and HTLC locks pass the witness amount and the
+  blinding to rgb-lib-wasm as u64 values (Number / BigInt) rather than decimal
+  strings, and an HTLC lock recipient carries the `encryption` the binding
+  requires (`Unsupported` when the lock has no transport endpoints).
+
 ## [1.0.0-beta.109] - 2026-12-04
 
 ### Added
