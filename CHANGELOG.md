@@ -7,6 +7,8 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+## [1.0.0-beta.108] - 2026-12-04
+
 ### Changed
 
 - RGB on-chain, on rgb-lib-wasm builds with out-of-band HTLC locks: the lock's
