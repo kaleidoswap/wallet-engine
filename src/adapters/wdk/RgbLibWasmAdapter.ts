@@ -209,6 +209,9 @@ function htlcConsignmentBytes(accepted: unknown): Uint8Array {
   throw new ProtocolError('HTLC lock accept returned no consignment to register', 'RGB_L1', 'INTERNAL')
 }
 
+/** Schemas an HTLC lock's fungible amount can be checked against. */
+const HTLC_LOCK_SCHEMAS: readonly string[] = ['Nia', 'Ifa', 'Bfa']
+
 /** The IRgbHtlcOperations methods that need the PSBT-operation bindings. */
 const HTLC_METHODS = [
   'fundRgbHtlcLock',
@@ -1142,12 +1145,17 @@ export class RgbLibWasmAdapter
     amount: number
     lockTxid: string
     lockVout?: number
+    assetSchema?: 'Nia' | 'Ifa' | 'Bfa'
   }): Promise<{ status: 'accepted' | 'awaitingConfirmations' }> {
     this.assertConnected()
     if (!Number.isSafeInteger(params.amount) || params.amount <= 0) {
       throw new ProtocolError('HTLC lock amount must be a positive integer', 'RGB_L1', 'INVALID_PARAMS')
     }
-    const expected = { assetId: params.assetId, assetSchema: 'Nia', assignment: { Fungible: params.amount } }
+    const assetSchema = params.assetSchema ?? 'Nia'
+    if (!HTLC_LOCK_SCHEMAS.includes(assetSchema)) {
+      throw new ProtocolError(`HTLC locks hold a fungible asset, not ${assetSchema}`, 'RGB_L1', 'INVALID_PARAMS')
+    }
+    const expected = { assetId: params.assetId, assetSchema, assignment: { Fungible: params.amount } }
     let accepted: any
     if (params.consignment) {
       this.requireHtlcBinding('acceptHtlcConsignment')

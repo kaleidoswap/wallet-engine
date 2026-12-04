@@ -341,6 +341,8 @@ export interface IRgbHtlcOperations {
     lockTxid: string
     /** The lock's HTLC output; required with `consignment`, which is pinned to it. */
     lockVout?: number
+    /** The asset's schema, checked by rgb-lib against the consignment. Defaults to `Nia`. */
+    assetSchema?: 'Nia' | 'Ifa' | 'Bfa'
   }): Promise<{ status: 'accepted' | 'awaitingConfirmations' }>
   /**
    * An address of this wallet for an HTLC payout: a fresh colored-keychain address where the
