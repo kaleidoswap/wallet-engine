@@ -7,6 +7,16 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+### Changed
+
+- RGB on-chain, on rgb-lib-wasm builds with out-of-band HTLC locks: the lock's
+  consignment and output are read back with `getOutOfBandTransfer`, an HTLC
+  payout goes to a fresh colored-keychain address (`getColoredAddress`) that
+  the spend's apply credits, so `provideRgbHtlcReceive` has nothing to hand
+  over, and `acceptRgbHtlcLock` leaves registering the asset to
+  `acceptHtlcConsignment`. Builds without these bindings keep the previous
+  behaviour.
+
 ## [1.0.0-beta.107] - 2026-12-03
 
 ### Fixed

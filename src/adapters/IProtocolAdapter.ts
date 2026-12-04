@@ -342,7 +342,10 @@ export interface IRgbHtlcOperations {
     /** The lock's HTLC output; required with `consignment`, which is pinned to it. */
     lockVout?: number
   }): Promise<{ status: 'accepted' | 'awaitingConfirmations' }>
-  /** A fresh witness receive of this wallet, as an address, for an HTLC payout. */
+  /**
+   * An address of this wallet for an HTLC payout: a fresh colored-keychain address where the
+   * build offers one (no receive to settle), else a fresh witness receive.
+   */
   rgbHtlcPayoutAddress(params?: { assetId?: string }): Promise<{ address: string; recipientId: string }>
   /**
    * Color `psbt` (base64): the transition moves every unit of `assetId` held on
@@ -367,7 +370,8 @@ export interface IRgbHtlcOperations {
   applyRgbHtlcOperation(operationId: string): Promise<void>
   /**
    * Hand the applied spend's consignment to the wallet's own receive so the payout
-   * settles. `alreadyProvided` when an earlier call already did it.
+   * settles. `alreadyProvided` when an earlier call already did it, or when the payout
+   * went to a colored-keychain address, which the apply already credits.
    */
   provideRgbHtlcReceive(params: { operationId: string; assetId: string; txid: string }): Promise<{
     status: 'provided' | 'alreadyProvided'
