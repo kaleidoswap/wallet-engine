@@ -163,6 +163,7 @@
     "kaleidoswap": "^0.18.0",
     "@kaleidorg/wdk-protocol-swap-kaleidoswap": "^1.0.0-beta.3",
     "@kaleidoswap/wdk-wallet-liquid": "1.0.0-beta.12",
+    "@utexo/rgb-lib-wasm": "npm:@kaleidoswap/rgb-lib-wasm@1.0.0-ks.15",
     "@kaleidorg/wdk-wallet-rln": "^1.0.0-beta.5",
     "@secondts/bark": "^0.27.0",
     "@secondts/bark-react-native": "0.27.0",
