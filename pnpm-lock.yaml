@@ -63,8 +63,8 @@ importers:
         specifier: ^1.0.0-beta.31
         version: 1.0.0-beta.31(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-events@2.9.2(bare-abort-controller@1.1.2))(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(bare-tcp@2.5.4(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)))(bare-url@2.5.2)(react-native@0.81.5(@babel/core@7.29.7)(react@19.3.1))(react@19.3.1)(ws@8.21.3)
       '@utexo/rgb-lib-wasm':
-        specifier: npm:@kaleidoswap/rgb-lib-wasm@1.0.0-ks.15
-        version: '@kaleidoswap/rgb-lib-wasm@1.0.0-ks.15'
+        specifier: npm:@kaleidoswap/rgb-lib-wasm@1.0.0-ks.16
+        version: '@kaleidoswap/rgb-lib-wasm@1.0.0-ks.16'
       bip32:
         specifier: 5.0.1
         version: 5.0.1(typescript@5.9.3)
@@ -621,8 +621,8 @@ packages:
     peerDependencies:
       '@tetherto/wdk-wallet': ^1.0.0-beta.6
 
-  '@kaleidoswap/rgb-lib-wasm@1.0.0-ks.15':
-    resolution: {integrity: sha512-u5FA9OUyS7o8iiZ1syesBXwdiqTz6hWqtXhgiOHlpvKF0+Xc2xIO77OcaC4HsAXoTNWBcRwSvp0wQPWWxapYaA==}
+  '@kaleidoswap/rgb-lib-wasm@1.0.0-ks.16':
+    resolution: {integrity: sha512-LLiadlR7MMsoBCbw5sOiqUz4fNiJafW7G1S/bRrsz2OZnp6BZ+eekmEkz0HcaMAZBU7lEN6uvp7mhBZvsdLLHg==}
 
   '@kaleidoswap/wdk-wallet-liquid@1.0.0-beta.12':
     resolution: {integrity: sha512-zqwfMhOcloWdnXRPCvMG+iEI4XGsQ1RJE3j+GhDqd1g9LJnBnLW/arAVLaAeuPWFrBAAAJZTw2UlqVrbE8WooQ==}
@@ -3351,7 +3351,7 @@ snapshots:
     transitivePeerDependencies:
       - typescript
 
-  '@kaleidoswap/rgb-lib-wasm@1.0.0-ks.15': {}
+  '@kaleidoswap/rgb-lib-wasm@1.0.0-ks.16': {}
 
   '@kaleidoswap/wdk-wallet-liquid@1.0.0-beta.12(@tetherto/wdk-wallet@1.0.0-beta.26(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(bare-tcp@2.5.4(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))))':
     dependencies:
