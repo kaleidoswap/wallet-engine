@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { RgbLibWasmAdapter } from '../src/adapters/wdk/RgbLibWasmAdapter'
-import { asRgbMintOperations } from '../src/adapters/IProtocolAdapter'
+import { asRgbMintOperations, asRgbBurnOperations } from '../src/adapters/IProtocolAdapter'
 import { registerWdkModule } from '../src/adapters/wdk/moduleLoader'
 import { BIP39_TEST_VECTOR_MNEMONIC } from './fixtures/mnemonics'
 
@@ -307,5 +307,104 @@ describe('RGB on-chain: mint receipt capability', () => {
     await a.connect({ protocol: 'RGB_L1', network: 'regtest', mnemonic: BIP39_TEST_VECTOR_MNEMONIC, indexerUrl: 'http://i' } as any)
     expect(asRgbMintReceiptOperations(a)).toBeNull()
     expect(asRgbMintOperations(a)).toBe(a)
+  })
+})
+
+describe('RGB on-chain: BFA burns', () => {
+  const REASON = 'ab'.repeat(32)
+  const TXID = 'CD'.repeat(32)
+  const params = { assetId: 'rgb:BFA', amount: '1500', burnReason: REASON, feeRate: 2.1, minConfirmations: 3 }
+
+  const setup = (o: { transfers?: any[]; consignment?: Uint8Array | null } = {}) => {
+    const calls: Record<string, unknown[][]> = {}
+    const note = (k: string, args: unknown[]) => (calls[k] ??= []).push(args)
+    const a = new RgbLibWasmAdapter()
+    Object.assign(a as any, {
+      connected: true,
+      online: { id: 1 },
+      network: 'signet',
+      account: {
+        sync: async () => {},
+        refresh: async () => new Map(),
+        burnBegin: async (...args: unknown[]) => {
+          note('burnBegin', args)
+          return { psbt: 'cHNidP8=', batchTransferIdx: null, details: {} }
+        },
+        signPsbt: async (psbt: string) => {
+          note('signPsbt', [psbt])
+          return 'signed'
+        },
+        burnEnd: async (...args: unknown[]) => {
+          note('burnEnd', args)
+          return { txid: TXID, batchTransferIdx: 4, entropy: 9n }
+        },
+        listTransfers: async (...args: unknown[]) => {
+          note('listTransfers', args)
+          return o.transfers ?? [{ idx: 11, kind: 'Burn', txid: TXID.toLowerCase() }]
+        },
+        getConsignment: async (idx: number) => {
+          note('getConsignment', [idx])
+          return o.consignment === undefined ? new Uint8Array([1, 2, 3]) : o.consignment
+        },
+      },
+    })
+    ;(a as any).flushState = async () => {}
+    ;(a as any).inspectRgbPsbt = async (psbt: string) => ({ txid: 't', feeSat: 321, psbt })
+    return { a, calls }
+  }
+
+  it('burns with a u64 amount, whole fee rate and the commitment, then broadcasts', async () => {
+    const { a, calls } = setup()
+    expect(asRgbBurnOperations(a)).toBe(a)
+    expect(await a.burnRgbAsset(params)).toEqual({ txid: TXID.toLowerCase(), batchTransferIdx: 4 })
+    const [online, assetId, amount, reason, feeRate, minConf, dryRun] = calls.burnBegin[0]
+    expect([online, assetId, amount, reason, feeRate, minConf, dryRun]).toEqual([
+      { id: 1 },
+      'rgb:BFA',
+      1500n,
+      REASON,
+      3n,
+      3,
+      false,
+    ])
+    expect(calls.signPsbt[0]).toEqual(['cHNidP8='])
+    expect(calls.burnEnd[0]).toEqual([{ id: 1 }, 'signed'])
+  })
+
+  it('previews without signing or broadcasting', async () => {
+    const { a, calls } = setup()
+    expect(await a.previewBurnRgbAsset(params)).toMatchObject({ feeSat: 321 })
+    expect(calls.burnBegin[0][6]).toBe(true)
+    expect(calls.signPsbt).toBeUndefined()
+    expect(calls.burnEnd).toBeUndefined()
+  })
+
+  it.each([
+    { amount: '0' },
+    { amount: '01' },
+    { amount: '1.5' },
+    { amount: 1500 },
+    { amount: '18446744073709551616' },
+    { burnReason: 'AB'.repeat(32) },
+    { burnReason: '0x' + 'ab'.repeat(31) },
+    { feeRate: 0 },
+    { minConfirmations: 0 },
+    { minConfirmations: 256 },
+  ])('rejects %o before beginning a burn', async (bad) => {
+    const { a, calls } = setup()
+    await expect(a.burnRgbAsset({ ...params, ...bad } as any)).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+    expect(calls.burnBegin).toBeUndefined()
+  })
+
+  it('returns the consignment of the burn in that transaction only', async () => {
+    const { a, calls } = setup()
+    expect(await a.getRgbBurnConsignment({ assetId: 'rgb:BFA', txid: TXID })).toEqual(new Uint8Array([1, 2, 3]))
+    expect(calls.listTransfers[0]).toEqual([{ Id: 'rgb:BFA' }, { Txid: TXID.toLowerCase() }])
+    expect(calls.getConsignment[0]).toEqual([11])
+    const send = setup({ transfers: [{ idx: 12, kind: 'Send', txid: TXID.toLowerCase() }] })
+    expect(await send.a.getRgbBurnConsignment({ assetId: 'rgb:BFA', txid: TXID })).toBeNull()
+    await expect(setup().a.getRgbBurnConsignment({ assetId: 'rgb:BFA', txid: 'nope' })).rejects.toMatchObject({
+      code: 'INVALID_REQUEST',
+    })
   })
 })

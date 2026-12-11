@@ -22,6 +22,9 @@ import type {
   RgbReceivedMint,
   RgbReceivedMintReceipt,
   IRgbMintReceiptOperations,
+  IRgbBurnOperations,
+  RgbBurnParams,
+  RgbBurnResult,
   RgbPsbtSummary,
   IRgbPreviewOperations,
   IRgbInstantOfferOperations,
@@ -362,7 +365,8 @@ export class RgbLibWasmAdapter
     IRgbHtlcOperations,
     IRgbPreviewOperations,
     IRgbInstantOfferOperations,
-    IRgbMintReceiptOperations
+    IRgbMintReceiptOperations,
+    IRgbBurnOperations
 {
   readonly protocolName: ProtocolType = 'RGB_L1'
   readonly capabilities = PROTOCOL_OPERATIONS.RGB_L1
@@ -440,6 +444,11 @@ export class RgbLibWasmAdapter
             typeof mod?.scriptBufFromRecipientId === 'function')),
     )
     this.exposeInstantOfferOperations(typeof rawWallet.presignSale === 'function')
+    this.exposeBurnOperations(
+      ['burnBegin', 'burnEnd', 'signPsbt', 'getConsignment', 'listTransfers'].every(
+        (name) => typeof rawWallet[name] === 'function',
+      ),
+    )
     this.exposeMintReceipts(
       ['getReceivedMint', 'getConsignment', 'listTransfers', 'refresh'].every(
         (name) => typeof rawWallet[name] === 'function',
@@ -1486,6 +1495,85 @@ export class RgbLibWasmAdapter
       network: this.network,
       ...(txid ? { txid } : {}),
       ...mint,
+    }
+  }
+
+  /** The PSBT a BFA burn would sign, with its fee. Saves, signs and broadcasts nothing. */
+  async previewBurnRgbAsset(params: RgbBurnParams): Promise<RgbPsbtSummary> {
+    const begin = await this.burnBegin(params, true)
+    return this.inspectRgbPsbt(begin?.psbt ?? begin)
+  }
+
+  /** Burns `amount` of a BFA asset, committing `burnReason`, and broadcasts. */
+  async burnRgbAsset(params: RgbBurnParams): Promise<RgbBurnResult> {
+    const begin = await this.burnBegin(params, false)
+    const signed = await this.account.signPsbt(begin?.psbt ?? begin)
+    const result: any = await this.account.burnEnd(this.online, signed)
+    await this.flushState()
+    const txid = typeof result?.txid === 'string' ? result.txid : ''
+    if (!/^[0-9a-f]{64}$/i.test(txid)) {
+      throw new ProtocolError('The burn returned no transaction id', 'RGB_L1', 'INVALID_RESPONSE')
+    }
+    return {
+      txid: txid.toLowerCase(),
+      ...(result?.batchTransferIdx != null ? { batchTransferIdx: Number(result.batchTransferIdx) } : {}),
+    }
+  }
+
+  /** The consignment of this wallet's burn of `assetId` in `txid`, or null when there is none. */
+  async getRgbBurnConsignment(params: { assetId: string; txid: string }): Promise<Uint8Array | null> {
+    this.assertConnected()
+    const invalid = (message: string) => new ProtocolError(message, 'RGB_L1', 'INVALID_REQUEST')
+    if (typeof params?.assetId !== 'string' || !params.assetId) throw invalid('An asset id is required')
+    if (typeof params.txid !== 'string' || !/^[0-9a-f]{64}$/i.test(params.txid)) {
+      throw invalid('A 64-character transaction id is required')
+    }
+    const txid = params.txid.toLowerCase()
+    const raw: any = await this.account.listTransfers({ Id: params.assetId }, { Txid: txid })
+    const rows: any[] = Array.isArray(raw) ? raw : (raw?.transfers ?? [])
+    const burns = rows.filter((t) => t?.kind === 'Burn' && String(t?.txid ?? '').toLowerCase() === txid)
+    if (burns.length !== 1) return null
+    const bytes: Uint8Array | null = await this.account.getConsignment(Number(burns[0].idx))
+    return bytes && bytes.length > 0 ? bytes : null
+  }
+
+  private async burnBegin(params: RgbBurnParams, dryRun: boolean): Promise<any> {
+    this.assertConnected()
+    const invalid = (message: string) => new ProtocolError(message, 'RGB_L1', 'INVALID_REQUEST')
+    if (typeof params?.assetId !== 'string' || !params.assetId) throw invalid('An asset id is required')
+    if (typeof params.amount !== 'string' || !/^[1-9][0-9]*$/.test(params.amount)) {
+      throw invalid('The amount must be a positive integer in base units')
+    }
+    const amount = BigInt(params.amount)
+    if (amount > 18446744073709551615n) throw invalid('The amount exceeds a u64')
+    if (typeof params.burnReason !== 'string' || !/^[0-9a-f]{64}$/.test(params.burnReason)) {
+      throw invalid('The burn reason must be 64 lowercase hex characters')
+    }
+    if (typeof params.feeRate !== 'number' || !Number.isFinite(params.feeRate) || params.feeRate <= 0) {
+      throw invalid('The fee rate must be a positive number')
+    }
+    const minConfirmations = params.minConfirmations
+    if (!Number.isInteger(minConfirmations) || minConfirmations < 1 || minConfirmations > 255) {
+      throw invalid('minConfirmations must be an integer in 1..255')
+    }
+    // burnBegin spends only settled allocations rgb-lib knows locally.
+    await this.refreshBalances({ signal: params.signal })
+    return this.account.burnBegin(
+      this.online,
+      params.assetId,
+      amount,
+      params.burnReason,
+      BigInt(Math.ceil(params.feeRate)),
+      minConfirmations,
+      dryRun,
+      params.signal ?? null,
+    )
+  }
+
+  private exposeBurnOperations(available: boolean): void {
+    for (const name of ['previewBurnRgbAsset', 'burnRgbAsset', 'getRgbBurnConsignment']) {
+      if (available) delete (this as Record<string, unknown>)[name]
+      else Object.defineProperty(this, name, { value: undefined, configurable: true, writable: true })
     }
   }
 
