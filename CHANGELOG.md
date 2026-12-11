@@ -7,6 +7,23 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+### Added
+
+- RGB on-chain: `getReceivedMintForInvoice(invoice)` (capability
+  `asRgbMintReceiptOperations`) returns a checked BFA mint bound to the exact
+  invoice this wallet issued, for WebRGB `getReceivedMint`. It refreshes the
+  incoming receive, ties rgb-lib's checked mint to the received consignment by
+  its `opid` and takes `assetId` from the inspected consignment, never from the
+  invoice. `null` while no mint is ready; `INVALID_REQUEST` for a malformed,
+  foreign, expired, other-network or mismatched-asset invoice;
+  `TRANSFER_FAILED` for a failed receive. Exposed only when the bindings can
+  inspect a consignment.
+
+### Fixed
+
+- RGB on-chain: `getReceivedMint` reads the array rgb-lib-wasm returns. An
+  empty array was taken as a mint, so every recipient looked like it had one.
+
 ## [1.0.0-beta.110] - 2026-12-04
 
 ### Fixed

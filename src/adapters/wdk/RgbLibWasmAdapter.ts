@@ -20,6 +20,8 @@ import type {
   RgbHtlcOperation,
   RgbHtlcAllocation,
   RgbReceivedMint,
+  RgbReceivedMintReceipt,
+  IRgbMintReceiptOperations,
   RgbPsbtSummary,
   IRgbPreviewOperations,
   IRgbInstantOfferOperations,
@@ -355,7 +357,12 @@ export type SendAssetParams = {
 
 export class RgbLibWasmAdapter
   extends BaseWdkAdapter
-  implements IProtocolAdapter, IRgbHtlcOperations, IRgbPreviewOperations, IRgbInstantOfferOperations
+  implements
+    IProtocolAdapter,
+    IRgbHtlcOperations,
+    IRgbPreviewOperations,
+    IRgbInstantOfferOperations,
+    IRgbMintReceiptOperations
 {
   readonly protocolName: ProtocolType = 'RGB_L1'
   readonly capabilities = PROTOCOL_OPERATIONS.RGB_L1
@@ -433,6 +440,13 @@ export class RgbLibWasmAdapter
             typeof mod?.scriptBufFromRecipientId === 'function')),
     )
     this.exposeInstantOfferOperations(typeof rawWallet.presignSale === 'function')
+    this.exposeMintReceipts(
+      ['getReceivedMint', 'getConsignment', 'listTransfers', 'refresh'].every(
+        (name) => typeof rawWallet[name] === 'function',
+      ) &&
+        typeof mod?.inspectConsignment === 'function' &&
+        typeof mod?.Invoice === 'function',
+    )
     const skipConsistencyCheck = cfg.skipConsistencyCheck ?? false
     const goOnline = (evmChains: Record<string, unknown>) =>
       this.account.goOnline({
@@ -1360,18 +1374,118 @@ export class RgbLibWasmAdapter
    */
   async getReceivedMint(recipientId: string): Promise<RgbReceivedMint | null> {
     this.assertConnected()
+    const mint = (await this.receivedMints(recipientId))[0]
+    if (!mint) return null
+    const { opid: _opid, ...terms } = mint
+    return terms
+  }
+
+  /** The checked mints rgb-lib holds for a recipient id; the bindings return one per transfer. */
+  private async receivedMints(recipientId: string): Promise<Array<RgbReceivedMint & { opid: string }>> {
     const get = (this.account as { getReceivedMint?: (id: string) => unknown } | null)?.getReceivedMint
-    if (typeof get !== 'function') return null
+    if (typeof get !== 'function') return []
     const raw: any = await get.call(this.account, recipientId)
-    if (!raw) return null
+    const list: any[] = Array.isArray(raw) ? raw : raw ? [raw] : []
     const text = (v: unknown) => (v == null ? '' : String(v))
-    return {
-      lockId: text(raw.lockId ?? raw.lock_id),
-      amount: text(raw.amount),
-      beforeBlock: text(raw.beforeBlock ?? raw.before_block),
-      evmChainId: text(raw.evmChainId ?? raw.evm_chain_id),
-      bridgeContract: text(raw.bridgeContract ?? raw.bridge_contract),
+    return list.map((m) => ({
+      opid: text(m.opid).toLowerCase(),
+      lockId: text(m.lockId ?? m.lock_id).toLowerCase(),
+      amount: text(m.amount),
+      beforeBlock: text(m.beforeBlock ?? m.before_block),
+      evmChainId: text(m.evmChainId ?? m.evm_chain_id),
+      bridgeContract: text(m.bridgeContract ?? m.bridge_contract).toLowerCase(),
+    }))
+  }
+
+  /**
+   * The checked mint for an invoice this wallet issued, following UTEXO's
+   * WebRGB flow: bind the exact invoice to one of this wallet's receives,
+   * refresh, then tie rgb-lib's checked mint to the received consignment by its
+   * opid and take the asset from that consignment, never from the invoice.
+   */
+  async getReceivedMintForInvoice(invoice: string): Promise<RgbReceivedMintReceipt | null> {
+    this.assertConnected()
+    const invalid = (message: string) => new ProtocolError(message, 'RGB_L1', 'INVALID_REQUEST')
+    const failed = () => new ProtocolError('The mint receive failed', 'RGB_L1', 'TRANSFER_FAILED')
+    if (typeof invoice !== 'string' || invoice.length === 0) throw invalid('An RGB invoice is required')
+    let data: any
+    try {
+      data = new this.wasmModule.Invoice(invoice).invoiceData()
+    } catch (e) {
+      throw invalid(`Invalid RGB invoice: ${errorMessage(e)}`)
     }
+    if (String(data?.network ?? '') !== this.rgbNetwork) throw invalid('The invoice is for another network')
+    const recipientId = String(data?.recipientId ?? '')
+    const invoiceAssetId: string | null = data?.assetId ?? null
+
+    const findReceive = async (): Promise<any> => {
+      const raw: any = await this.account.listTransfers('AnyOrNone', 'All')
+      const rows: any[] = Array.isArray(raw) ? raw : (raw?.transfers ?? [])
+      const matches = rows.filter(
+        (t) =>
+          (t?.kind === 'ReceiveWitness' || t?.kind === 'ReceiveBlind') &&
+          t?.recipientId === recipientId &&
+          t?.invoiceString === invoice,
+      )
+      if (matches.length !== 1) throw invalid('The invoice was not issued by this wallet')
+      return matches[0]
+    }
+
+    const before = await findReceive()
+    // Only incoming transfers waiting for their consignment; the chain sync is left to the wallet's own refresh.
+    const incoming = [{ status: 'WaitingCounterparty', incoming: true }]
+    const refreshed: any = await this.account.refresh(this.online, null, incoming, true, null)
+    const entry = refreshed instanceof Map ? refreshed.get(before.idx) : refreshed?.[before.idx]
+    if (entry?.failure) throw failed()
+    const receive = await findReceive()
+    if (receive.status === 'Failed') throw failed()
+
+    const mints = await this.receivedMints(recipientId)
+    if (mints.length === 0) {
+      const expiry = receive.expirationTimestamp ?? data?.expirationTimestamp
+      if (expiry != null && toFiniteNumber(expiry) * 1000 <= Date.now()) throw invalid('The invoice has expired')
+      return null
+    }
+
+    const bytes: Uint8Array | null = await this.account.getConsignment(Number(receive.idx))
+    if (!bytes || bytes.length === 0) {
+      throw new ProtocolError('The checked mint has no consignment', 'RGB_L1', 'INVALID_RESPONSE')
+    }
+    let inspection: any
+    try {
+      inspection = this.wasmModule.inspectConsignment(bytes, 'Terminals')
+    } catch (e) {
+      throw new ProtocolError(`Cannot inspect the mint consignment: ${errorMessage(e)}`, 'RGB_L1', 'INVALID_RESPONSE')
+    }
+    const inspectedAssetId = String(inspection?.assetId ?? '')
+    const opids = new Set<string>()
+    for (const witness of inspection?.witnesses ?? []) {
+      for (const op of witness?.operations ?? []) {
+        if (op?.assetId !== inspectedAssetId) continue
+        for (const tr of op?.transitions ?? []) opids.add(String(tr?.opid ?? '').toLowerCase())
+      }
+    }
+    const mint = mints.find((m) => m.opid && opids.has(m.opid))
+    if (!inspectedAssetId || !mint) {
+      throw new ProtocolError('The consignment does not carry the checked mint', 'RGB_L1', 'INVALID_RESPONSE')
+    }
+    if (invoiceAssetId && invoiceAssetId !== inspectedAssetId) {
+      throw invalid('The mint is for a different asset than the invoice')
+    }
+    const txid = typeof receive.txid === 'string' && /^[0-9a-f]{64}$/i.test(receive.txid) ? receive.txid.toLowerCase() : undefined
+    return {
+      invoice,
+      recipientId,
+      assetId: inspectedAssetId,
+      network: this.network,
+      ...(txid ? { txid } : {}),
+      ...mint,
+    }
+  }
+
+  private exposeMintReceipts(available: boolean): void {
+    if (available) delete (this as Record<string, unknown>).getReceivedMintForInvoice
+    else Object.defineProperty(this, 'getReceivedMintForInvoice', { value: undefined, configurable: true, writable: true })
   }
 
   private paysHtlcToColoredAddress(): boolean {
