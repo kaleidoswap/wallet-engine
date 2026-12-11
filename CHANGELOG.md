@@ -7,6 +7,8 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+## [1.0.0-beta.112] - 2026-12-11
+
 ### Changed
 
 - RGB on-chain instant offers: with rgb-lib-wasm builds that hold a purchase
