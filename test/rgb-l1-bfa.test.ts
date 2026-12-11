@@ -132,3 +132,180 @@ describe('RGB on-chain: received BFA mints', () => {
     expect(await adapter().getReceivedMint('utxob:x')).toBeNull()
   })
 })
+
+describe('RGB on-chain: received mint for an invoice', () => {
+  const INVOICE = 'rgb:~/~/~/bc:utxob:mine?expiry=9999999999'
+  const OPID = 'aa'.repeat(32)
+  const ASSET = 'rgb:BFA-asset'
+  const MINT = { opid: OPID.toUpperCase(), lockId: 'CD', amount: 100n, beforeBlock: 1500n, evmChainId: 31337n, bridgeContract: '0xB1FA' }
+
+  type Opts = {
+    invoiceData?: Record<string, unknown>
+    transfers?: any[]
+    mints?: any[]
+    refreshFailure?: boolean
+    consignment?: Uint8Array | null
+    inspection?: any
+  }
+  const receive = (extra: Record<string, unknown> = {}) => ({
+    idx: 7,
+    kind: 'ReceiveWitness',
+    recipientId: 'utxob:mine',
+    invoiceString: INVOICE,
+    status: 'WaitingCounterparty',
+    txid: null,
+    expirationTimestamp: 9999999999n,
+    ...extra,
+  })
+  const inspection = (assetId = ASSET, opid = OPID) => ({
+    assetId,
+    witnesses: [{ operations: [{ assetId, transitions: [{ type: 'Mint', opid }] }] }],
+  })
+
+  const setup = (o: Opts = {}) => {
+    const calls: Record<string, unknown[]> = {}
+    const note = (k: string, v: unknown) => (calls[k] ??= []).push(v)
+    const a = new RgbLibWasmAdapter()
+    Object.assign(a as any, {
+      connected: true,
+      online: {},
+      network: 'regtest',
+      rgbNetwork: 'Regtest',
+      wasmModule: {
+        Invoice: function (s: string) {
+          if (!s.startsWith('rgb:')) throw new Error('bad')
+          return {
+            invoiceData: () => ({ recipientId: 'utxob:mine', assetId: null, network: 'Regtest', expirationTimestamp: 9999999999n, ...o.invoiceData }),
+          }
+        },
+        inspectConsignment: (bytes: Uint8Array, filter: unknown) => {
+          note('inspect', filter)
+          return o.inspection ?? inspection()
+        },
+      },
+      account: {
+        listTransfers: async (filter: unknown) => {
+          note('list', filter)
+          return o.transfers ?? [receive()]
+        },
+        refresh: async (...args: unknown[]) => {
+          note('refresh', args)
+          return new Map(o.refreshFailure ? [[7, { updatedStatus: null, failure: new Error('x') }]] : [])
+        },
+        getReceivedMint: async (id: string) => {
+          note('mint', id)
+          return o.mints ?? [MINT]
+        },
+        getConsignment: async (idx: number) => {
+          note('consignment', idx)
+          return o.consignment === undefined ? new Uint8Array([1]) : o.consignment
+        },
+      },
+    })
+    return { a, calls }
+  }
+
+  it('returns the receipt with the asset from the inspected consignment', async () => {
+    const { a, calls } = setup()
+    expect(await a.getReceivedMintForInvoice(INVOICE)).toEqual({
+      invoice: INVOICE,
+      recipientId: 'utxob:mine',
+      assetId: ASSET,
+      network: 'regtest',
+      opid: OPID,
+      lockId: 'cd',
+      amount: '100',
+      beforeBlock: '1500',
+      evmChainId: '31337',
+      bridgeContract: '0xb1fa',
+    })
+    expect(calls.consignment).toEqual([7])
+    expect(calls.inspect).toEqual(['Terminals'])
+    expect((calls.refresh[0] as unknown[])[2]).toEqual([{ status: 'WaitingCounterparty', incoming: true }])
+  })
+
+  it('adds the txid once the receive is linked to it', async () => {
+    const { a } = setup({ transfers: [receive({ txid: 'AB'.repeat(32) })] })
+    expect((await a.getReceivedMintForInvoice(INVOICE))?.txid).toBe('ab'.repeat(32))
+  })
+
+  it('is null while no checked mint is ready', async () => {
+    const { a, calls } = setup({ mints: [] })
+    expect(await a.getReceivedMintForInvoice(INVOICE)).toBeNull()
+    expect(calls.consignment).toBeUndefined()
+  })
+
+  it('rejects an invoice this wallet did not issue, even with its recipient id', async () => {
+    const { a, calls } = setup({ transfers: [receive({ invoiceString: 'rgb:other' })] })
+    await expect(a.getReceivedMintForInvoice(INVOICE)).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+    expect(calls.mint).toBeUndefined()
+  })
+
+  it('rejects malformed and other-network invoices', async () => {
+    await expect(setup().a.getReceivedMintForInvoice('nope')).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+    await expect(setup().a.getReceivedMintForInvoice('')).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+    const other = setup({ invoiceData: { network: 'Mainnet' } })
+    await expect(other.a.getReceivedMintForInvoice(INVOICE)).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+  })
+
+  it('rejects an expired invoice without a mint', async () => {
+    const { a } = setup({ mints: [], transfers: [receive({ expirationTimestamp: 1n })] })
+    await expect(a.getReceivedMintForInvoice(INVOICE)).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+  })
+
+  it('rejects a failed receive', async () => {
+    await expect(setup({ refreshFailure: true }).a.getReceivedMintForInvoice(INVOICE)).rejects.toMatchObject({
+      code: 'TRANSFER_FAILED',
+    })
+    const failed = setup({ transfers: [receive({ status: 'Failed' })] })
+    await expect(failed.a.getReceivedMintForInvoice(INVOICE)).rejects.toMatchObject({ code: 'TRANSFER_FAILED' })
+  })
+
+  it('rejects a consignment that does not carry the mint', async () => {
+    const { a } = setup({ inspection: inspection(ASSET, 'ff'.repeat(32)) })
+    await expect(a.getReceivedMintForInvoice(INVOICE)).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
+    await expect(setup({ consignment: null }).a.getReceivedMintForInvoice(INVOICE)).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    })
+  })
+
+  it('rejects a mint of another asset than the invoice names', async () => {
+    const { a } = setup({ invoiceData: { assetId: 'rgb:selected' } })
+    await expect(a.getReceivedMintForInvoice(INVOICE)).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+    const same = setup({ invoiceData: { assetId: ASSET } })
+    expect((await same.a.getReceivedMintForInvoice(INVOICE))?.assetId).toBe(ASSET)
+  })
+
+  it('reads the bindings array in getReceivedMint, with an empty array as no mint', async () => {
+    expect(await setup({ mints: [] }).a.getReceivedMint('utxob:mine')).toBeNull()
+    expect(await setup().a.getReceivedMint('utxob:mine')).toEqual({
+      lockId: 'cd',
+      amount: '100',
+      beforeBlock: '1500',
+      evmChainId: '31337',
+      bridgeContract: '0xb1fa',
+    })
+  })
+})
+
+describe('RGB on-chain: mint receipt capability', () => {
+  it('is hidden when the bindings cannot inspect a consignment', async () => {
+    const { asRgbMintReceiptOperations } = await import('../src/adapters/IProtocolAdapter')
+    registerWdkModule('@utexo/rgb-lib-wasm', () => ({
+      init: () => {},
+      restoreKeys: () => ({ mnemonic: 'm', masterFingerprint: 'fp', accountXpubVanilla: 'x1', accountXpubColored: 'x2' }),
+      Wallet: {
+        create: async () => ({
+          goOnline: async () => 'online',
+          getBtcBalance: async () => ({ vanilla: { settled: 1, spendable: 1 } }),
+          sync: async () => {},
+          getReceivedMint: () => [],
+        }),
+      },
+    }))
+    const a = new RgbLibWasmAdapter()
+    await a.connect({ protocol: 'RGB_L1', network: 'regtest', mnemonic: BIP39_TEST_VECTOR_MNEMONIC, indexerUrl: 'http://i' } as any)
+    expect(asRgbMintReceiptOperations(a)).toBeNull()
+    expect(asRgbMintOperations(a)).toBe(a)
+  })
+})

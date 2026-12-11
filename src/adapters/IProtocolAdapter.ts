@@ -270,6 +270,32 @@ export interface IRgbMintOperations {
   getReceivedMint(recipientId: string): Promise<RgbReceivedMint | null>
 }
 
+/**
+ * A checked BFA mint bound to the exact invoice this wallet issued, with the
+ * asset taken from the inspected consignment.
+ */
+export interface RgbReceivedMintReceipt extends RgbReceivedMint {
+  invoice: string
+  recipientId: string
+  assetId: string
+  /** The adapter's network label, as `getInfo()` reports it. */
+  network: string
+  /** RGB transition id of the mint: lowercase hex. */
+  opid: string
+  /** Witness txid, once the receive is linked to it. */
+  txid?: string
+}
+
+/** RGB on-chain wallets that check a prepared BFA mint against their own invoice. */
+export interface IRgbMintReceiptOperations {
+  /**
+   * The checked mint for `invoice`, or null while none is ready. Rejects with
+   * `INVALID_REQUEST` for a malformed, foreign, expired or mismatched invoice
+   * and with `TRANSFER_FAILED` when the receive failed.
+   */
+  getReceivedMintForInvoice(invoice: string): Promise<RgbReceivedMintReceipt | null>
+}
+
 /** One assignment an RGB HTLC operation's transition makes. */
 export interface RgbHtlcAllocation {
   assetId: string
@@ -692,6 +718,7 @@ export type IProtocolAdapter = ICoreProtocolAdapter &
   Partial<IRgbHtlcOperations> &
   Partial<IRgbInstantOfferOperations> &
   Partial<IRgbMintOperations> &
+  Partial<IRgbMintReceiptOperations> &
   Partial<IRgbPreviewOperations> &
   Partial<IBackupOperations> &
   Partial<ISparkOperations> &
@@ -753,6 +780,9 @@ export function asRgbInstantOfferOperations(a: IProtocolAdapter): IRgbInstantOff
 }
 export function asRgbMintOperations(a: IProtocolAdapter): IRgbMintOperations | null {
   return isFn(a.getReceivedMint) ? (a as IRgbMintOperations) : null
+}
+export function asRgbMintReceiptOperations(a: IProtocolAdapter): IRgbMintReceiptOperations | null {
+  return isFn(a.getReceivedMintForInvoice) ? (a as IRgbMintReceiptOperations) : null
 }
 export function asBackupOperations(a: IProtocolAdapter): IBackupOperations | null {
   return isFn(a.backup) && isFn(a.restoreBackup) ? (a as IBackupOperations) : null
