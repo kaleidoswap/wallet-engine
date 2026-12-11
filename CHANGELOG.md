@@ -7,6 +7,8 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+## [1.0.0-beta.111] - 2026-12-11
+
 ### Added
 
 - RGB on-chain: `getReceivedMintForInvoice(invoice)` (capability
