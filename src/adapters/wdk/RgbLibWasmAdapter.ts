@@ -585,6 +585,12 @@ export class RgbLibWasmAdapter
       } catch (e) {
         console.warn('[RGB-L1] instant offer sync failed:', describeRgbLibError(e))
       }
+      // A purchase held back until its history reached the safe height goes out here.
+      try {
+        await this.resumeInstantOfferPurchases()
+      } catch (e) {
+        console.warn('[RGB-L1] could not resume purchases:', describeRgbLibError(e))
+      }
     }
     // Flush or the settled-transfer promotion lives only in memory and is lost
     // on the next MV3 cold start, resurfacing as stale balances on the next send.
@@ -1758,6 +1764,7 @@ export class RgbLibWasmAdapter
   async completeInstantOfferPurchase(params: { purchaseId: string; broadcast?: boolean }): Promise<{
     txid: string
     signedPsbt?: string
+    waitingSafeHeight?: boolean
   }> {
     this.requireInstantOffers('presignedBuyEnd')
     const p = this.instantPurchases.get(params.purchaseId)
@@ -1775,7 +1782,14 @@ export class RgbLibWasmAdapter
     }
     this.instantPurchases.delete(params.purchaseId)
     if (String(res?.status) === 'Failed') throw offerInvalid('The consignment was refused')
-    return { txid: String(res?.txid ?? params.purchaseId), ...(broadcast ? {} : { signedPsbt: signed }) }
+    // rgb-lib-wasm does not broadcast a purchase (it pays the seller) while the history bought
+    // is not at the safe height: refreshBalances broadcasts it once it is.
+    const waitingSafeHeight = broadcast && String(res?.status) === 'WaitingSafeHeight' && res?.broadcast !== true
+    return {
+      txid: String(res?.txid ?? params.purchaseId),
+      ...(broadcast ? {} : { signedPsbt: signed }),
+      ...(waitingSafeHeight ? { waitingSafeHeight: true } : {}),
+    }
   }
 
   async abortInstantOfferPurchase(purchaseId: string): Promise<void> {
@@ -1798,21 +1812,69 @@ export class RgbLibWasmAdapter
   }
 
   /**
-   * A purchase lives only in this adapter's memory, so one begun before a restart can never
-   * complete: release the coins it still reserves.
+   * A begun purchase lives only in this adapter's memory, so one begun before a restart and
+   * never completed can never complete: release the coins it still reserves. A completed one
+   * still waiting for the safe height is resumed instead.
    */
   private async releaseStalePurchases(): Promise<void> {
-    if (typeof (this.account as Record<string, unknown>)?.listPendingVanillaTxs !== 'function') return
     try {
-      const pending: any[] = (await this.account.listPendingVanillaTxs()) ?? []
-      for (const tx of pending) {
-        if (String(tx?.type) === 'PresignedPurchase' && !this.instantPurchases.has(String(tx?.txid))) {
-          await this.releasePurchaseCoins(String(tx.txid))
-        }
-      }
+      for (const txid of await this.resumeInstantOfferPurchases()) await this.releasePurchaseCoins(txid)
     } catch (e) {
       console.warn('[RGB-L1] could not release stale purchases:', describeRgbLibError(e))
     }
+  }
+
+  /**
+   * Broadcast the purchases whose consignment was accepted while the history bought was not at
+   * the safe height yet: rgb-lib-wasm keeps their coins reserved and does not broadcast them.
+   * Accepting the stored consignment again checks the history and broadcasts once it is deep
+   * enough; a refused one releases its coins.
+   *
+   * Returns the purchases (not begun in this session) that reserve coins but have no accepted
+   * receive: begun and never completed.
+   */
+  private async resumeInstantOfferPurchases(): Promise<string[]> {
+    const account = this.account as Record<string, any>
+    if (typeof account?.listPendingVanillaTxs !== 'function') return []
+    const pending: string[] = ((await account.listPendingVanillaTxs()) ?? [])
+      .filter((tx: any) => String(tx?.type) === 'PresignedPurchase')
+      .map((tx: any) => String(tx?.txid ?? ''))
+      .filter((txid: string) => txid !== '' && !this.instantPurchases.has(txid))
+    if (pending.length === 0) return []
+    if (
+      typeof account.listTransfers !== 'function' ||
+      typeof account.getConsignment !== 'function' ||
+      typeof account.acceptPresignedReceive !== 'function'
+    ) {
+      return pending
+    }
+    const raw: any = await account.listTransfers('AnyOrNone', 'All')
+    const rows: any[] = Array.isArray(raw) ? raw : (raw?.transfers ?? [])
+    const unaccepted: string[] = []
+    let resumed = false
+    for (const txid of pending) {
+      const receive = rows.find(
+        (t) =>
+          t?.kind === 'ReceiveWitness' &&
+          t?.txid === txid &&
+          (t?.status === 'WaitingSafeHeight' || t?.status === 'WaitingConfirmations'),
+      )
+      if (!receive) {
+        unaccepted.push(txid)
+        continue
+      }
+      try {
+        const consignment: Uint8Array | null = await account.getConsignment(Number(receive.idx))
+        if (!consignment || consignment.length === 0) continue
+        const res: any = await account.acceptPresignedReceive(this.online, String(receive.recipientId), consignment, true)
+        resumed = true
+        if (String(res?.status) === 'Failed') await this.releasePurchaseCoins(txid)
+      } catch (e) {
+        console.warn('[RGB-L1] could not resume a purchase waiting for the safe height:', describeRgbLibError(e))
+      }
+    }
+    if (resumed) await this.flushState()
+    return unaccepted
   }
 
   private async failPurchaseReceive(batchTransferIdx: number | undefined): Promise<void> {

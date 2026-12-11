@@ -306,6 +306,99 @@ describe('RgbLibWasmAdapter instant offers', () => {
     expect(calls).toEqual(['aa'.repeat(32)])
   })
 
+  it('reports a purchase held back until its history is at the safe height', async () => {
+    const calls: any[] = []
+    const adapter = connected(
+      buyerAccount(calls, {
+        presignedBuyEnd: async (...a: any[]) => {
+          calls.push(['end', ...a])
+          return { batchTransferIdx: 7, status: 'WaitingSafeHeight', txid: 'cc'.repeat(32), broadcast: false }
+        },
+      }),
+    )
+    const { purchaseId } = await adapter.beginInstantOfferPurchase({ listing: LISTING, offer: TERMS })
+    const res = await adapter.completeInstantOfferPurchase({ purchaseId })
+    expect(res).toEqual({ txid: 'cc'.repeat(32), waitingSafeHeight: true })
+    // its coins stay reserved: the TX spends them once it goes out
+    expect(calls.some((c) => c[0] === 'release')).toBe(false)
+  })
+
+  it('does not flag a market purchase it was asked not to broadcast', async () => {
+    const adapter = connected(
+      buyerAccount([], {
+        presignedBuyEnd: async () => ({ batchTransferIdx: 7, status: 'WaitingSafeHeight', txid: 'cc'.repeat(32), broadcast: false }),
+      }),
+    )
+    const { purchaseId } = await adapter.beginInstantOfferPurchase({ listing: LISTING, offer: TERMS })
+    const res = await adapter.completeInstantOfferPurchase({ purchaseId, broadcast: false })
+    expect(res).toEqual({ txid: 'cc'.repeat(32), signedPsbt: 'SIGNED' })
+  })
+
+  describe('purchases waiting for the safe height', () => {
+    const WAITING = 'aa'.repeat(32)
+    const STALE = 'bb'.repeat(32)
+    const REFUSED = 'cc'.repeat(32)
+    const CONSIGNMENT = new Uint8Array([1, 2, 3])
+
+    function waitingAccount(calls: any[], acceptStatus: (rid: string) => string) {
+      return {
+        listPendingVanillaTxs: async () => [
+          { txid: WAITING, type: 'PresignedPurchase' },
+          { txid: STALE, type: 'PresignedPurchase' },
+          { txid: REFUSED, type: 'PresignedPurchase' },
+          { txid: 'dd'.repeat(32), type: 'SendBtc' },
+        ],
+        listTransfers: async (filter: unknown) => {
+          calls.push(['list', filter])
+          return [
+            { idx: 3, kind: 'ReceiveWitness', txid: WAITING, status: 'WaitingSafeHeight', recipientId: 'wvout:a' },
+            { idx: 4, kind: 'ReceiveWitness', txid: REFUSED, status: 'WaitingConfirmations', recipientId: 'wvout:c' },
+            { idx: 5, kind: 'ReceiveWitness', txid: null, status: 'WaitingCounterparty', recipientId: 'wvout:b' },
+          ]
+        },
+        getConsignment: async (idx: number) => {
+          calls.push(['consignment', idx])
+          return CONSIGNMENT
+        },
+        acceptPresignedReceive: async (online: unknown, rid: string, bytes: Uint8Array, broadcast: boolean) => {
+          calls.push(['accept', rid, bytes, broadcast])
+          return { status: acceptStatus(rid), broadcast: acceptStatus(rid) === 'WaitingConfirmations' }
+        },
+        abortPendingVanillaTx: async (txid: string) => calls.push(['release', txid]),
+      }
+    }
+
+    it('accepts their stored consignment again on refresh so they go out', async () => {
+      const calls: any[] = []
+      const adapter = connected(waitingAccount(calls, (rid) => (rid === 'wvout:c' ? 'Failed' : 'WaitingConfirmations')))
+      expect(await (adapter as any).resumeInstantOfferPurchases()).toEqual([STALE])
+      expect(calls.filter((c) => c[0] === 'accept')).toEqual([
+        ['accept', 'wvout:a', CONSIGNMENT, true],
+        ['accept', 'wvout:c', CONSIGNMENT, true],
+      ])
+      // a refused purchase releases its coins; the others keep theirs until the TX spends them
+      expect(calls.filter((c) => c[0] === 'release')).toEqual([['release', REFUSED]])
+    })
+
+    it('resumes them on connect and releases only the never-completed ones', async () => {
+      const calls: any[] = []
+      const adapter = connected(waitingAccount(calls, () => 'WaitingSafeHeight'))
+      await (adapter as any).releaseStalePurchases()
+      expect(calls.filter((c) => c[0] === 'accept').map((c) => c[1])).toEqual(['wvout:a', 'wvout:c'])
+      expect(calls.filter((c) => c[0] === 'release')).toEqual([['release', STALE]])
+    })
+
+    it('leaves a purchase begun in this session alone', async () => {
+      const calls: any[] = []
+      const adapter = connected(waitingAccount(calls, () => 'WaitingSafeHeight'))
+      ;(adapter as any).instantPurchases.set(WAITING, {})
+      ;(adapter as any).instantPurchases.set(STALE, {})
+      await (adapter as any).releaseStalePurchases()
+      expect(calls.filter((c) => c[0] === 'accept').map((c) => c[1])).toEqual(['wvout:c'])
+      expect(calls.filter((c) => c[0] === 'release')).toEqual([])
+    })
+  })
+
   it('refuses a listing that moves another asset or amount before importing it', async () => {
     const calls: any[] = []
     const adapter = connected(buyerAccount(calls))
@@ -361,5 +454,22 @@ describe('RgbLibWasmAdapter instant offers', () => {
     const adapter = connected({ sync: async () => {}, refresh: async () => new Map(), syncPresignedOffers: sync })
     await adapter.refreshBalances()
     expect(sync).toHaveBeenCalledWith({ _online: true })
+  })
+
+  it('broadcasts a purchase waiting for the safe height on refresh', async () => {
+    const accept = vi.fn(async () => ({ status: 'WaitingConfirmations', broadcast: true }))
+    const adapter = connected({
+      sync: async () => {},
+      refresh: async () => new Map(),
+      syncPresignedOffers: async () => [],
+      listPendingVanillaTxs: async () => [{ txid: 'aa'.repeat(32), type: 'PresignedPurchase' }],
+      listTransfers: async () => [
+        { idx: 3, kind: 'ReceiveWitness', txid: 'aa'.repeat(32), status: 'WaitingSafeHeight', recipientId: 'wvout:a' },
+      ],
+      getConsignment: async () => new Uint8Array([1]),
+      acceptPresignedReceive: accept,
+    })
+    await adapter.refreshBalances()
+    expect(accept).toHaveBeenCalledWith({ _online: true }, 'wvout:a', new Uint8Array([1]), true)
   })
 })

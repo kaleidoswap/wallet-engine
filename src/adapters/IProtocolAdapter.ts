@@ -565,10 +565,15 @@ export interface IRgbInstantOfferOperations {
   /**
    * Sign the begun purchase, stage the receive, and broadcast it unless
    * `broadcast` is false (then the signed PSBT is returned for the market).
+   *
+   * `waitingSafeHeight`: the purchase is accepted but not broadcast yet, as the
+   * history of the tokens bought is not deep enough; `refreshBalances`
+   * broadcasts it once it is, and its coins stay reserved until then.
    */
   completeInstantOfferPurchase(params: { purchaseId: string; broadcast?: boolean }): Promise<{
     txid: string
     signedPsbt?: string
+    waitingSafeHeight?: boolean
   }>
   /** Drop a begun purchase the user declined (fails its pending receive). */
   abortInstantOfferPurchase(purchaseId: string): Promise<void>
