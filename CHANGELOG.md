@@ -7,6 +7,16 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+### Changed
+
+- RGB on-chain instant offers: with rgb-lib-wasm builds that hold a purchase
+  back until the history of the tokens bought is at the safe height (from
+  1.0.0-ks.18), `completeInstantOfferPurchase` returns
+  `waitingSafeHeight: true` instead of reporting the purchase as broadcast.
+  `refreshBalances` accepts its stored consignment again, so the TX goes out
+  once the history is deep enough; its coins stay reserved until then, also
+  across a restart. Builds that broadcast at once behave as before.
+
 ## [1.0.0-beta.111] - 2026-12-11
 
 ### Added
