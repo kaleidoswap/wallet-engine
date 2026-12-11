@@ -286,6 +286,33 @@ export interface RgbReceivedMintReceipt extends RgbReceivedMint {
   txid?: string
 }
 
+/** A BFA burn: `burnReason` is the 32-byte payout commitment as 64 lowercase hex characters. */
+export interface RgbBurnParams {
+  assetId: string
+  /** Base units as a canonical positive u64 decimal string. */
+  amount: string
+  burnReason: string
+  /** sat/vB; a fraction is rounded up. */
+  feeRate: number
+  minConfirmations: number
+  signal?: AbortSignal
+}
+
+export interface RgbBurnResult {
+  txid: string
+  batchTransferIdx?: number
+}
+
+/** RGB on-chain wallets that burn BFA assets and keep the burn's proof. */
+export interface IRgbBurnOperations {
+  /** The PSBT the burn would sign, with its fee. Saves, signs and broadcasts nothing. */
+  previewBurnRgbAsset(params: RgbBurnParams): Promise<RgbPsbtSummary>
+  /** Burns and broadcasts. */
+  burnRgbAsset(params: RgbBurnParams): Promise<RgbBurnResult>
+  /** The consignment of this wallet's burn of `assetId` in `txid`, or null when there is none. */
+  getRgbBurnConsignment(params: { assetId: string; txid: string }): Promise<Uint8Array | null>
+}
+
 /** RGB on-chain wallets that check a prepared BFA mint against their own invoice. */
 export interface IRgbMintReceiptOperations {
   /**
@@ -724,6 +751,7 @@ export type IProtocolAdapter = ICoreProtocolAdapter &
   Partial<IRgbInstantOfferOperations> &
   Partial<IRgbMintOperations> &
   Partial<IRgbMintReceiptOperations> &
+  Partial<IRgbBurnOperations> &
   Partial<IRgbPreviewOperations> &
   Partial<IBackupOperations> &
   Partial<ISparkOperations> &
@@ -785,6 +813,11 @@ export function asRgbInstantOfferOperations(a: IProtocolAdapter): IRgbInstantOff
 }
 export function asRgbMintOperations(a: IProtocolAdapter): IRgbMintOperations | null {
   return isFn(a.getReceivedMint) ? (a as IRgbMintOperations) : null
+}
+export function asRgbBurnOperations(a: IProtocolAdapter): IRgbBurnOperations | null {
+  return isFn(a.burnRgbAsset) && isFn(a.previewBurnRgbAsset) && isFn(a.getRgbBurnConsignment)
+    ? (a as IRgbBurnOperations)
+    : null
 }
 export function asRgbMintReceiptOperations(a: IProtocolAdapter): IRgbMintReceiptOperations | null {
   return isFn(a.getReceivedMintForInvoice) ? (a as IRgbMintReceiptOperations) : null

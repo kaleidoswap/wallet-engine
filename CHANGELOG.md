@@ -7,6 +7,16 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+### Added
+
+- RGB on-chain: BFA burns (capability `asRgbBurnOperations`).
+  `burnRgbAsset({ assetId, amount, burnReason, feeRate, minConfirmations })`
+  burns and broadcasts, committing a 32-byte `burnReason`; `previewBurnRgbAsset`
+  returns the PSBT summary and fee without signing; `getRgbBurnConsignment`
+  returns the consignment of this wallet's burn in a given transaction, the
+  proof a bridge verifies. `amount` is a canonical u64 decimal string and a
+  fractional fee rate is rounded up.
+
 ## [1.0.0-beta.112] - 2026-12-11
 
 ### Changed
