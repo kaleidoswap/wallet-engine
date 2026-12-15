@@ -12,6 +12,14 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 - **Breaking:** pass `grantId` to `new ProtocolManager({ policy, grantId })`
   instead of calling `setActiveGrant()`. Hosts should create a separate manager
   for each caller. Omit `grantId` for an unscoped manager.
+- **Breaking:** router results are read-only metadata. Use
+  `manager.sendPaymentVia(route.protocol, request)` for a selected payment.
+  `resolveByCapability()` now returns protocol names.
+- **Breaking:** pass the connected wallet to Arkade Intents
+  `isInitialized(wallet)`, `getVenue(wallet)` and `getStore(wallet)`.
+  A different wallet receives no venue or store.
+- Payment checks use the selected protocol throughout decoding. Swap execution
+  retains the approved quote and Spark WDK checks withdrawal fees before sending.
 
 ## [1.0.0-beta.113] - 2026-12-11
 

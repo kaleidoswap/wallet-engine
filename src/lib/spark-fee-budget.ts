@@ -22,6 +22,21 @@ export function sparkOnchainFeeCap(amountSats: number): number {
   return Math.ceil(amountSats * 0.1) + 5000
 }
 
+/** Validate both medium-speed quote components before summing in sats. */
+export function sparkWithdrawalFeeSats(amountSats: number, broadcast: unknown, user: unknown): number {
+  if (!Number.isSafeInteger(amountSats) || amountSats <= 0 ||
+      typeof broadcast !== 'number' || !Number.isSafeInteger(broadcast) || broadcast < 0 ||
+      typeof user !== 'number' || !Number.isSafeInteger(user) || user < 0 ||
+      broadcast > Number.MAX_SAFE_INTEGER - user) {
+    throw new ProtocolError('Invalid on-chain withdrawal amount or fee', 'SPARK', 'INVALID_AMOUNT')
+  }
+  const total = broadcast + user
+  if (total > sparkOnchainFeeCap(amountSats)) {
+    throw new ProtocolError('On-chain withdrawal fee exceeds the cap', 'SPARK', 'FEE_TOO_HIGH')
+  }
+  return total
+}
+
 /** `PaymentRequest.maxFeeSats`, plus the legacy `maxFee` alias some hosts still send. */
 export interface SparkFeeBudgetRequest {
   maxFeeSats?: unknown

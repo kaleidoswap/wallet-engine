@@ -229,13 +229,13 @@ describe('arkadeIntentsClientManager', () => {
       transport: {},
       store: new ArkadeIntentsStore(new MemoryStorage()),
     })
-    expect(arkadeIntentsClientManager.isInitialized()).toBe(true)
-    const report = await arkadeIntentsClientManager.getVenue().reconcile()
+    expect(arkadeIntentsClientManager.isInitialized(wallet)).toBe(true)
+    const report = await arkadeIntentsClientManager.getVenue(wallet)!.reconcile()
     expect(report.errors).toEqual([])
   })
 
   it('throws before initialization', () => {
-    expect(() => arkadeIntentsClientManager.getVenue()).toThrow(/not initialized/)
+    expect(() => arkadeIntentsClientManager.getVenue(wallet)).toThrow(/not initialized/)
   })
 
   it('a dispose during a slow init discards the stale venue', async () => {
@@ -247,7 +247,7 @@ describe('arkadeIntentsClientManager', () => {
     })
     await arkadeIntentsClientManager.dispose()
     await init
-    expect(arkadeIntentsClientManager.isInitialized()).toBe(false)
+    expect(arkadeIntentsClientManager.isInitialized(wallet)).toBe(false)
   })
 
   it('dispose closes the host transport best-effort', async () => {
@@ -264,6 +264,6 @@ describe('arkadeIntentsClientManager', () => {
     })
     await arkadeIntentsClientManager.dispose()
     expect(closed).toBe(1)
-    expect(arkadeIntentsClientManager.isInitialized()).toBe(false)
+    expect(arkadeIntentsClientManager.isInitialized(wallet)).toBe(false)
   })
 })

@@ -17,6 +17,30 @@ async function managerWith(policy?: SigningPolicy, grantId?: string) {
   return m
 }
 
+async function managerWithPendingRgbDecode(policy: SigningPolicy) {
+  let releaseDecode!: () => void
+  let markDecodeStarted!: () => void
+  const decodeStarted = new Promise<void>((resolve) => { markDecodeStarted = resolve })
+  const decodeGate = new Promise<void>((resolve) => { releaseDecode = resolve })
+  const rgb = new MemoAdapter({ protocol: 'RGB_LN' })
+  const spark = new MemoAdapter({ protocol: 'SPARK' })
+  const rgbSend = vi.spyOn(rgb, 'sendPayment')
+  const sparkSend = vi.spyOn(spark, 'sendPayment')
+  vi.spyOn(rgb, 'decodeInvoice').mockImplementation(async () => {
+    markDecodeStarted()
+    await decodeGate
+    return { paymentHash: 'memo', destination: 'memo', expiresAt: 0 }
+  })
+
+  const manager = new ProtocolManager({ defaultProtocol: 'RGB_LN', policy, grantId: 'caller' })
+  manager.registerAdapter(rgb)
+  manager.registerAdapter(spark)
+  await manager.connect('RGB_LN', { protocol: 'RGB_LN' })
+  await manager.connect('SPARK', { protocol: 'SPARK' })
+  await manager.setActiveProtocol('RGB_LN')
+  return { manager, decodeStarted, releaseDecode, rgbSend, sparkSend }
+}
+
 describe('ProtocolManager policy enforcement', () => {
   it('no policy → sends proceed unchanged (backward-compatible)', async () => {
     const m = await managerWith(undefined)
@@ -172,5 +196,38 @@ describe('ProtocolManager policy enforcement', () => {
       psbt: 'psbt-signed',
       unchanged: false,
     })
+  })
+})
+
+describe('ProtocolManager payment selection', () => {
+  it.each(['RGB_LN', 'SPARK'] as const)('uses the original protocol with a %s grant', async (allowed) => {
+    const { manager, decodeStarted, releaseDecode, rgbSend, sparkSend } = await managerWithPendingRgbDecode({
+      mode: 'deny',
+      grants: [{ id: 'caller', operations: ['send'], protocols: [allowed] }],
+    })
+    const payment = manager.sendPayment({ invoice: AMOUNTLESS, amount: 100 })
+    await decodeStarted
+    await manager.setActiveProtocol('SPARK')
+    releaseDecode()
+    if (allowed === 'RGB_LN') {
+      await expect(payment).resolves.toMatchObject({ status: 'confirmed' })
+      expect(rgbSend).toHaveBeenCalledOnce()
+    } else {
+      await expect(payment).rejects.toMatchObject({ code: 'PROTOCOL_NOT_GRANTED' })
+      expect(rgbSend).not.toHaveBeenCalled()
+    }
+    expect(sparkSend).not.toHaveBeenCalled()
+  })
+
+  it('pays on the requested route without changing the active protocol', async () => {
+    const { manager, rgbSend, sparkSend } = await managerWithPendingRgbDecode({
+      mode: 'deny',
+      grants: [{ id: 'caller', operations: ['send'], protocols: ['SPARK'], maxAmountSat: 2000 }],
+    })
+    await manager.sendPaymentVia('SPARK', { invoice: AMOUNTLESS, amount: 100 })
+    await expect(manager.sendPaymentVia('SPARK', { invoice: AMOUNTLESS, amount: 5000 })).rejects.toThrow(PolicyError)
+    expect(manager.getActiveProtocol()).toBe('RGB_LN')
+    expect(sparkSend).toHaveBeenCalledOnce()
+    expect(rgbSend).not.toHaveBeenCalled()
   })
 })

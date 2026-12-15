@@ -214,7 +214,10 @@ BOLT12 offer + BOLT11 + Spark/Arkade/Liquid/RGB/on-chain), `resolveUnifiedSend(u
 { preference })` matches every rail to the protocols that can settle it and ranks them
 by the user's `RoutePreference` (a per-asset layer ranking) — falling back to a
 **Lightning-first** default. `.best` is the lite-mode pick; advanced mode shows the
-full ranked list. (BIP353 `₿user@domain` is resolved to a URI by the host first.)
+full ranked list. Routes expose read-only metadata. After the user confirms
+a direct route, call `manager.sendPaymentVia(route.protocol, request)` on their
+caller-scoped manager. For a unified route, use `route.value` as the invoice.
+This keeps the active protocol unchanged. (BIP353 `₿user@domain` is resolved to a URI by the host first.)
 
 ### Unified receive (BIP321)
 [`src/receive/unifiedReceive.ts`](src/receive/unifiedReceive.ts) builds **one** `bitcoin:`

@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { SparkWdkAdapter } from '../src/adapters/wdk/SparkWdkAdapter'
 import { bolt11Fixture, TEST_PREIMAGE } from './fixtures/bolt11'
 
@@ -98,5 +98,52 @@ describe('SparkWdkAdapter.sendPayment on-chain destination', () => {
     } as any)
     expect(withdrawCalls).toHaveLength(1)
     expect(result.paymentHash).toBe('exit-1')
+  })
+})
+
+describe.each(['sendPayment', 'sendBtcOnchain'] as const)('SparkWdkAdapter.%s withdrawal fee', (method) => {
+  const address = 'bcrt1pzflae0sdljvlsacfdce8aum8dtgd2f5fvpjujze8wa6azh45z8wsg0ulw9'
+
+  function setup(broadcast: unknown, user: unknown) {
+    const withdraw = vi.fn(async () => ({ id: 'exit' }))
+    const getWithdrawalFeeQuote = async () => ({
+      id: 'quote',
+      l1BroadcastFeeMedium: { originalValue: broadcast },
+      userFeeMedium: { originalValue: user },
+    })
+    const adapter = new SparkWdkAdapter()
+    Object.assign(adapter, {
+      connected: true,
+      sdk: { isValidSparkAddress: () => false },
+      account: { _wallet: { withdraw, getWithdrawalFeeQuote } },
+    })
+    const send = (amount: number) => method === 'sendPayment'
+      ? adapter.sendPayment({ invoice: address, amount })
+      : adapter.sendBtcOnchain({ address, amount })
+    return { send, withdraw }
+  }
+
+  it.each([[0, 0], [5500, 500]])('accepts fees of %s + %s within the cap', async (broadcast, user) => {
+    const { send, withdraw } = setup(broadcast, user)
+    await send(10_000)
+    expect(withdraw).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      amountSats: 10_000, feeAmountSats: broadcast + user, feeQuoteId: 'quote', onchainAddress: address,
+    }))
+  })
+
+  it.each([
+    [5500, 501], [1, -1], [-1, 1], [1.5, 0], [0, NaN], [Infinity, 0],
+    [undefined, 1], [1, undefined], [0, '5'], [Number.MAX_SAFE_INTEGER, 1],
+    [0, Number.MAX_SAFE_INTEGER + 1],
+  ])('refuses fees of %s + %s outside the allowed range', async (broadcast, user) => {
+    const { send, withdraw } = setup(broadcast, user)
+    await expect(send(10_000)).rejects.toThrow(/withdrawal/)
+    expect(withdraw).not.toHaveBeenCalled()
+  })
+
+  it('requires a valid amount to calculate the cap', async () => {
+    const { send, withdraw } = setup(1, 0)
+    await expect(send(NaN)).rejects.toThrow()
+    expect(withdraw).not.toHaveBeenCalled()
   })
 })

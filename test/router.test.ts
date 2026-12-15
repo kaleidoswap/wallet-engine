@@ -60,3 +60,26 @@ describe('CrossProtocolRouter.resolveSend', () => {
     expect(res.best?.direct).toBe(true)
   })
 })
+
+describe('CrossProtocolRouter route metadata', () => {
+  it('returns frozen selections for raw, unified and receive routes', () => {
+    const router = new CrossProtocolRouter(registryWith('SPARK', 'RGB_LN'))
+    const send = router.resolveSend('lnbc1pexample')
+    const unified = router.resolveUnifiedSend('bitcoin:?lightning=lnbc1pexample')
+    const raw = router.resolveUnifiedSend('lnbc1pexample')
+    const receive = router.resolveReceive('BTC_LN')
+    for (const routes of [send.routes, unified.routes, raw.routes, receive]) {
+      expect(routes.length).toBeGreaterThan(0)
+      expect(Object.isFrozen(routes)).toBe(true)
+      for (const route of routes) {
+        expect(Object.isFrozen(route)).toBe(true)
+        expect(route).not.toHaveProperty('adapter')
+      }
+    }
+    expect(Object.isFrozen(send.destination.candidates)).toBe(true)
+    expect(Object.isFrozen(unified.source)).toBe(true)
+    const matching = router.resolveByCapability((p) => p === 'SPARK')
+    expect(matching).toEqual(['SPARK'])
+    expect(Object.isFrozen(matching)).toBe(true)
+  })
+})

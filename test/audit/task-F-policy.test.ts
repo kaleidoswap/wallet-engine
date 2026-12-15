@@ -127,25 +127,21 @@ describe('F2 [FIXED]: swap caps no longer compare sats against raw asset base un
   })
 })
 
-describe('F3: CrossProtocolRouter route objects carry live raw adapters', () => {
-  it('route.adapter.sendPayment runs while the same op is policy-denied via the manager', async () => {
+describe('CrossProtocolRouter payment selection', () => {
+  it('uses the manager policy for a selected route', async () => {
     const { adapter, state } = stubAdapter('SPARK')
-    const manager = new ProtocolManager({ policy: { mode: 'deny' } }) // no grants → deny everything
+    const manager = new ProtocolManager({ policy: { mode: 'deny' } })
     manager.registerAdapter(adapter)
     await manager.connect('SPARK', { protocol: 'SPARK' })
-
-    // 1. Manager boundary: denied.
     await expect(manager.sendPayment({ invoice: INVOICE_1M_SATS })).rejects.toThrow(PolicyError)
-    // 2. Manager raw-access gate: denied.
     expect(() => manager.getAdapter('SPARK')).toThrow(/Raw adapter access is disabled/)
-    // 3. Router (same adapter instance, the standard integration) hands it out in a route.
     const registry = new ProtocolAdapterRegistry()
     registry.register(adapter)
-    const router = new CrossProtocolRouter(registry)
-    const route = router.resolveSend(INVOICE_1M_SATS).best
+    const route = new CrossProtocolRouter(registry).resolveSend(INVOICE_1M_SATS).best
     expect(route).not.toBeNull()
-    await route!.adapter.sendPayment({ invoice: INVOICE_1M_SATS }) // zero policy evaluation
-    expect(state.paidInvoiceAmountSat).toBe(1_000_000)
+    expect(route).not.toHaveProperty('adapter')
+    await expect(manager.sendPaymentVia(route!.protocol, { invoice: INVOICE_1M_SATS })).rejects.toThrow(PolicyError)
+    expect(state.paidInvoiceAmountSat).toBeUndefined()
   })
 })
 

@@ -12,6 +12,7 @@
  * before any value moves, so claims and refunds resume after a restart.
  */
 
+import type { IWallet } from '@arkade-os/sdk'
 import { arkadeIntentsClientManager, loadArkadeIntentsModule, type ArkadeIntentsVenueLike } from './arkade-intents-client-manager'
 import { decodeBolt11Invoice, type Bolt11Hrp } from './bolt11'
 import { stripLightningScheme } from './lightning-uri'
@@ -88,8 +89,8 @@ export const UNKNOWN_LOCKUP_GRACE_SECONDS = 15 * 60
 /** Venue phases a send never leaves: its funding marker has nothing left to guard. */
 const TERMINAL_PHASES = new Set(['settled', 'refunded', 'failed'])
 
-/** Sends being funded in this process, by rfq_id: a second call joins the first. */
-const sendsInFlight = new Map<string, Promise<ArkadeLightningSwap>>()
+/** Only helpers for the same wallet share pending RFQs. */
+const sendsInFlight = new WeakMap<IWallet, Map<string, Promise<ArkadeLightningSwap>>>()
 
 /** Host-facing swap status. `pending` until the solver settles, never `confirmed` on funding. */
 export type ArkadeLightningSwapStatus =
@@ -301,8 +302,19 @@ export class ArkadeIntentsLightning {
   private initPromise: Promise<ArkadeIntentsVenueLike | null> | null = null
   private resumed = false
   private ownStore: Promise<ArkadeIntentsStore> | null = null
+  private owner?: IWallet
 
   constructor(private readonly deps: ArkadeIntentsLightningDeps) {}
+
+  /** A helper and its cached store belong to one connected wallet. */
+  private wallet(): IWallet {
+    const wallet = this.deps.getWallet()
+    if (!wallet || (this.owner && this.owner !== wallet)) {
+      throw new ProtocolError('Arkade Intents wallet changed', 'ARKADE', 'SESSION_SUPERSEDED')
+    }
+    this.owner = wallet
+    return wallet
+  }
 
   private now(): number {
     return this.deps.now?.() ?? Math.floor(Date.now() / 1000)
@@ -313,10 +325,11 @@ export class ArkadeIntentsLightning {
    * wallet and Ark network (the same keys a default venue store uses).
    */
   private async store(): Promise<ArkadeIntentsStore> {
+    const wallet = this.wallet()
     if (this.deps.store) return this.deps.store
-    const live = arkadeIntentsClientManager.getStore()
+    const live = arkadeIntentsClientManager.getStore(wallet)
     if (live instanceof ArkadeIntentsStore) return live
-    this.ownStore ??= (async () => ArkadeIntentsStore.forWallet(this.deps.getWallet(), await this.deps.getNetwork()))()
+    this.ownStore ??= (async () => ArkadeIntentsStore.forWallet(wallet, await this.deps.getNetwork()))()
     try {
       return await this.ownStore
     } catch (error) {
@@ -329,9 +342,14 @@ export class ArkadeIntentsLightning {
     return this.deps.config.enabled !== false
   }
 
-  /** True once a venue is live (ours, or one the host initialized). */
+  /** True once this wallet's venue is live (ours, or one the host initialized). */
   isAvailable(): boolean {
-    return this.enabled && arkadeIntentsClientManager.isInitialized()
+    if (!this.enabled) return false
+    try {
+      return arkadeIntentsClientManager.isInitialized(this.wallet())
+    } catch {
+      return false
+    }
   }
 
   private async solverUrl(): Promise<string | undefined> {
@@ -342,13 +360,14 @@ export class ArkadeIntentsLightning {
   /** Initialize the venue from config unless the host already has one. Never throws. */
   async start(): Promise<boolean> {
     if (!this.enabled) return false
-    this.initPromise ??= this.initVenue().catch((error: unknown) => {
+    const pending = this.initPromise ??= this.initVenue().catch((error: unknown) => {
       log.warn('[ArkadeIntents] Venue init failed; Lightning on Arkade unavailable:', error)
-      this.initPromise = null
       return null
     })
-    const venue = await this.initPromise
-    if (venue && !this.timer && !this.resumed) {
+    const venue = await pending
+    if (this.initPromise === pending) this.initPromise = null
+    if (!venue || !this.isAvailable()) return false
+    if (!this.timer && !this.resumed) {
       // Resume whatever a previous session left pending (claims, refunds now
       // due). Also for a venue the host initialized: before, only a venue this
       // class built got the immediate pass, so a host-built one waited a full
@@ -356,12 +375,13 @@ export class ArkadeIntentsLightning {
       this.resumed = true
       void this.reconcile().catch((error: unknown) => log.warn('[ArkadeIntents] Resume reconcile failed:', error))
     }
-    if (venue) this.startReconcileLoop()
-    return venue !== null
+    this.startReconcileLoop()
+    return true
   }
 
   private async initVenue(): Promise<ArkadeIntentsVenueLike | null> {
-    if (arkadeIntentsClientManager.isInitialized()) return arkadeIntentsClientManager.getVenue()
+    const wallet = this.wallet()
+    if (arkadeIntentsClientManager.isInitialized(wallet)) return arkadeIntentsClientManager.getVenue(wallet)
     let transport = this.deps.config.transport
     if (!transport) {
       const url = await this.solverUrl()
@@ -372,12 +392,12 @@ export class ArkadeIntentsLightning {
       const mod = await loadArkadeIntentsModule()
       transport = mod.kaleidoswapHttpTransport(url)
     }
-    await arkadeIntentsClientManager.initialize(this.deps.getWallet(), {
+    await arkadeIntentsClientManager.initialize(wallet, {
       arkServerUrl: this.deps.arkServerUrl,
       transport,
       store: await this.store(),
     })
-    return arkadeIntentsClientManager.getVenue()
+    return arkadeIntentsClientManager.getVenue(wallet)
   }
 
   private startReconcileLoop(): void {
@@ -401,15 +421,19 @@ export class ArkadeIntentsLightning {
     if (!this.enabled) {
       throw new ProtocolError('Arkade Intents is disabled', 'ARKADE', ErrorCode.NOT_CONFIGURED)
     }
-    if (!arkadeIntentsClientManager.isInitialized()) await this.start()
-    if (!arkadeIntentsClientManager.isInitialized()) {
+    const wallet = this.wallet()
+    if (!arkadeIntentsClientManager.isInitialized(wallet)) await this.start()
+    const venue = arkadeIntentsClientManager.isInitialized(wallet)
+      ? arkadeIntentsClientManager.getVenue(wallet)
+      : null
+    if (!venue) {
       throw new ProtocolError(
         'Lightning on Arkade needs Arkade Intents: configure a solver (ArkadeConfig.intents)',
         'ARKADE',
         ErrorCode.NOT_CONFIGURED,
       )
     }
-    return arkadeIntentsClientManager.getVenue()
+    return venue
   }
 
   /** Decode a bolt11 and require an amount, a live expiry and this Ark network's HRP. */
@@ -699,11 +723,17 @@ export class ArkadeIntentsLightning {
    * re-checked against `fundAmountSats` (`maxFeeSats`, else the ceiling
    * approved at quote time, else `intents.maxFeeBps`).
    */
-  executeSend(id: string, opts: { maxFeeSats?: number } = {}): Promise<ArkadeLightningSwap> {
-    const running = sendsInFlight.get(id)
+  async executeSend(id: string, opts: { maxFeeSats?: number } = {}): Promise<ArkadeLightningSwap> {
+    const wallet = this.wallet()
+    let pending = sendsInFlight.get(wallet)
+    if (!pending) {
+      pending = new Map()
+      sendsInFlight.set(wallet, pending)
+    }
+    const running = pending.get(id)
     if (running) return running
-    const attempt = this.fundSend(id, opts).finally(() => sendsInFlight.delete(id))
-    sendsInFlight.set(id, attempt)
+    const attempt = this.fundSend(id, opts).finally(() => pending.delete(id))
+    pending.set(id, attempt)
     return attempt
   }
 
@@ -752,6 +782,9 @@ export class ArkadeIntentsLightning {
     if (claimed) return this.alreadyClaimed(venue, store, record, claimed)
     let fundingTxid: string
     try {
+      if (arkadeIntentsClientManager.getVenue(this.wallet()) !== venue) {
+        throw new ProtocolError('Arkade Intents session changed', 'ARKADE', 'SESSION_SUPERSEDED')
+      }
       fundingTxid = await this.deps.fund(address, amount)
     } catch (error) {
       await this.markFundingError(store, id, { startedAt, error: error instanceof Error ? error.message : String(error) })
@@ -902,9 +935,13 @@ export class ArkadeIntentsLightning {
 
   /** One pass over pending swaps: claims receives, settles/refunds sends. */
   async reconcile(): Promise<ArkadeLightningReconcileReport | null> {
-    if (!arkadeIntentsClientManager.isInitialized()) return null
+    const wallet = this.wallet()
+    if (!arkadeIntentsClientManager.isInitialized(wallet)) return null
+    const venue = arkadeIntentsClientManager.getVenue(wallet)
+    if (!venue) return null
     await this.healFundingMarkers().catch((error: unknown) => log.warn('[ArkadeIntents] Funding marker pass failed:', error))
-    const report = await arkadeIntentsClientManager.getVenue().reconcile()
+    if (arkadeIntentsClientManager.getVenue(this.wallet()) !== venue) return null
+    const report = await venue.reconcile()
     return { ...report, failed: report.failed ?? [] }
   }
 
@@ -923,7 +960,7 @@ export class ArkadeIntentsLightning {
   private async healFundingMarkers(): Promise<void> {
     const store = await this.store()
     for (const [id, marker] of await store.listFundingMarkers()) {
-      if (sendsInFlight.has(id)) continue
+      if (sendsInFlight.get(this.wallet())?.has(id)) continue
       try {
         const record = await store.get(id)
         if (!record) continue
@@ -964,7 +1001,7 @@ export class ArkadeIntentsLightning {
     const script = typeof record.swapPkScriptHex === 'string' ? record.swapPkScriptHex : ''
     if (!script) throw new ProtocolError(`Arkade Intents record ${record.id} has no lockup script`, 'ARKADE', 'INVALID_QUOTE')
     if (this.deps.lockupFunded) return this.deps.lockupFunded(script)
-    const indexer = (this.deps.getWallet() as { indexerProvider?: { getVtxos?: (opts: { scripts: string[] }) => Promise<{ vtxos?: unknown[] }> } } | null)
+    const indexer = (this.wallet() as { indexerProvider?: { getVtxos?: (opts: { scripts: string[] }) => Promise<{ vtxos?: unknown[] }> } } | null)
       ?.indexerProvider
     if (!indexer?.getVtxos) throw new ProtocolError('The Arkade wallet exposes no indexer to read the lockup', 'ARKADE', ErrorCode.NOT_CONFIGURED)
     const { vtxos } = await indexer.getVtxos({ scripts: [script] })
