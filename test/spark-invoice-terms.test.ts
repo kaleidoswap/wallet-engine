@@ -32,7 +32,7 @@ function invoice(kind: 'sats' | 'tokens', amount?: number) {
   })
 }
 
-function setup(native: boolean, policy?: SigningPolicy) {
+function setup(native: boolean, policy?: SigningPolicy, grantId?: string) {
   const pay = vi.fn(async () => ({
     satsTransactionErrors: [],
     satsTransactionSuccess: [{ transferResponse: { id: 'transfer', totalValue: 100, status: 'COMPLETED' } }],
@@ -44,7 +44,7 @@ function setup(native: boolean, policy?: SigningPolicy) {
     : Object.assign(new SparkWdkAdapter(), {
       connected: true, sdk, account: { paySparkInvoice: pay, sendTransaction: transfer, _wallet: wallet },
     })
-  const manager = new ProtocolManager({ policy })
+  const manager = new ProtocolManager({ policy, grantId })
   manager.registerAdapter(adapter)
   ;(manager as any).activeProtocol = 'SPARK'
   return { manager, adapter, pay, transfer }
@@ -68,8 +68,11 @@ describe.each([true, false])('Spark invoice terms (native=%s)', (native) => {
   })
 
   it('applies grant-only limits to the decoded amount', async () => {
-    const { manager, pay } = setup(native, { grants: [{ id: 'app', operations: ['send'], maxAmountSat: 99 }] })
-    manager.setActiveGrant('app')
+    const { manager, pay } = setup(
+      native,
+      { grants: [{ id: 'app', operations: ['send'], maxAmountSat: 99 }] },
+      'app',
+    )
     await expect(manager.sendPayment({ invoice: invoice('sats', 100) }))
       .rejects.toMatchObject({ code: 'AMOUNT_OVER_GRANT_LIMIT' })
     expect(pay).not.toHaveBeenCalled()
