@@ -75,9 +75,14 @@ export interface ProtocolManagerConfig {
   /**
    * Optional signing/spend policy. When set, fund-moving and signing operations
    * are gated through `evaluatePolicy` and throw `PolicyError` on denial. Omit
-   * for no enforcement. The active grant is selected with `setActiveGrant()`.
+   * for no enforcement.
    */
   policy?: SigningPolicy
+  /**
+   * Capability grant bound to this caller-scoped manager. A trusted host sets
+   * this at construction and exposes a separate manager to each caller.
+   */
+  grantId?: string
   /**
    * Permit callers to obtain raw adapters while a policy is configured. Raw
    * adapters bypass every policy check, so this defaults to false whenever
@@ -98,7 +103,7 @@ export class ProtocolManager {
   private log: Logger
   private verifyMessageFallback?: (message: string, signature: string) => Promise<string>
   private policy?: SigningPolicy
-  private activeGrantId?: string
+  readonly #grantId?: string
   private allowUnsafeAdapterAccess: boolean
   private connectionGeneration = new Map<ProtocolType, number>()
   private connectionJobs = new Map<ProtocolType, Promise<void>>()
@@ -109,16 +114,9 @@ export class ProtocolManager {
     this.log = _config.logger ?? getLogger()
     this.verifyMessageFallback = _config.verifyMessageFallback
     this.policy = _config.policy
+    this.#grantId = _config.grantId
     this.allowUnsafeAdapterAccess =
       _config.allowUnsafeAdapterAccess ?? _config.policy === undefined
-  }
-
-  /**
-   * Set (or clear) the capability grant applied to subsequent gated operations.
-   * No-op unless a policy is configured.
-   */
-  setActiveGrant(grantId: string | null): void {
-    this.activeGrantId = grantId ?? undefined
   }
 
   /**
@@ -140,7 +138,7 @@ export class ProtocolManager {
       {
         operation,
         protocol: opts.protocol ?? this.activeProtocol ?? undefined,
-        grantId: this.activeGrantId,
+        grantId: this.#grantId,
         amountSat: opts.amountSat,
         assetId: opts.assetId,
         assetAmount: opts.assetAmount,

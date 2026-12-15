@@ -10,8 +10,8 @@ const AMOUNTLESS = bolt11Fixture({ hrp: 'lnbc' })
  * ProtocolManager gates fund-moving ops through the policy when one is configured,
  * and is fully backward-compatible when it is not.
  */
-async function managerWith(policy?: SigningPolicy) {
-  const m = new ProtocolManager({ defaultProtocol: 'BTC', policy })
+async function managerWith(policy?: SigningPolicy, grantId?: string) {
+  const m = new ProtocolManager({ defaultProtocol: 'BTC', policy, grantId })
   m.registerAdapter(new MemoAdapter())
   await m.connect('BTC', { protocol: 'BTC' })
   return m
@@ -86,19 +86,19 @@ describe('ProtocolManager policy enforcement', () => {
     })
   })
 
-  it('default-deny blocks until the matching grant is active', async () => {
+  it('binds a default-deny grant to one manager at construction', async () => {
     const policy: SigningPolicy = {
       mode: 'deny',
       grants: [{ id: 'app', operations: ['send'], protocols: ['BTC'], maxAmountSat: 2000 }],
     }
-    const m = await managerWith(policy)
+    const unscoped = await managerWith(policy)
 
-    // no active grant → denied
-    await expect(m.sendPayment({ invoice: AMOUNTLESS, amount: 100 })).rejects.toMatchObject({
+    await expect(unscoped.sendPayment({ invoice: AMOUNTLESS, amount: 100 })).rejects.toMatchObject({
       code: 'NO_GRANT',
     })
 
-    m.setActiveGrant('app')
+    const m = await managerWith(policy, 'app')
+    expect('setActiveGrant' in m).toBe(false)
     await expect(m.sendPayment({ invoice: AMOUNTLESS, amount: 100 })).resolves.toMatchObject({
       status: 'confirmed',
     })
@@ -106,12 +106,27 @@ describe('ProtocolManager policy enforcement', () => {
     await expect(m.sendPayment({ invoice: AMOUNTLESS, amount: 2001 })).rejects.toMatchObject({
       code: 'AMOUNT_OVER_GRANT_LIMIT',
     })
+  })
 
-    // clearing the grant re-locks
-    m.setActiveGrant(null)
-    await expect(m.sendPayment({ invoice: AMOUNTLESS, amount: 100 })).rejects.toMatchObject({
-      code: 'NO_GRANT',
-    })
+  it('keeps grants separate when the host reuses its configuration', async () => {
+    const policy: SigningPolicy = {
+      mode: 'deny',
+      grants: [
+        { id: 'one', operations: ['send'], maxAmountSat: 100 },
+        { id: 'two', operations: ['send'], maxAmountSat: 200 },
+      ],
+    }
+    const config = { policy, grantId: 'one' }
+    const first = new ProtocolManager(config)
+    config.grantId = 'two'
+    const second = new ProtocolManager(config)
+    for (const manager of [first, second]) {
+      manager.registerAdapter(new MemoAdapter())
+      await manager.connect('BTC', { protocol: 'BTC' })
+    }
+    const request = { invoice: AMOUNTLESS, amount: 150 }
+    await expect(second.sendPayment(request)).resolves.toMatchObject({ status: 'confirmed' })
+    await expect(first.sendPayment(request)).rejects.toMatchObject({ code: 'AMOUNT_OVER_GRANT_LIMIT' })
   })
 
   it('blocks raw adapter access by default when policy enforcement is active', async () => {
@@ -137,17 +152,22 @@ describe('ProtocolManager policy enforcement', () => {
     Object.assign(adapter, {
       signPsbt,
     })
-    const m = new ProtocolManager({
+    const unscoped = new ProtocolManager({
       defaultProtocol: 'BTC',
       policy: { mode: 'deny', grants: [{ id: 'app', operations: ['signPsbt'] }] },
     })
-    m.registerAdapter(adapter)
-    await m.connect('BTC', { protocol: 'BTC' })
+    unscoped.registerAdapter(adapter)
+    await unscoped.connect('BTC', { protocol: 'BTC' })
 
-    await expect(m.signPsbt('psbt')).rejects.toMatchObject({ code: 'NO_GRANT' })
+    await expect(unscoped.signPsbt('psbt')).rejects.toMatchObject({ code: 'NO_GRANT' })
     expect(signPsbt).not.toHaveBeenCalled()
 
-    m.setActiveGrant('app')
+    const m = new ProtocolManager({
+      defaultProtocol: 'BTC',
+      policy: { mode: 'deny', grants: [{ id: 'app', operations: ['signPsbt'] }] },
+      grantId: 'app',
+    })
+    m.registerAdapter(adapter)
     await expect(m.signPsbt('psbt')).resolves.toEqual({
       psbt: 'psbt-signed',
       unchanged: false,

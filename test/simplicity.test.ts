@@ -87,17 +87,17 @@ describe('Simplicity capability routing', () => {
     expect(adapter.signLiquidPset).not.toHaveBeenCalled()
   })
 
-  it('allows PSET signing only after activating a matching grant', async () => {
+  it('allows PSET signing under a matching caller-scoped grant', async () => {
     const adapter = simplicityAdapter()
     const manager = new ProtocolManager({
       defaultProtocol: 'BTC',
+      grantId: 'contract-ui',
       policy: {
         mode: 'deny',
         grants: [{ id: 'contract-ui', operations: ['signLiquidPset'], protocols: ['LIQUID'] }],
       },
     })
     manager.registerAdapter(adapter)
-    manager.setActiveGrant('contract-ui')
     await expect(manager.signLiquidPset({ pset: 'external', inputIndexes: [0] }))
       .resolves.toMatchObject({ pset: 'signed:external', signedInputIndexes: [0] })
     expect(adapter.signLiquidPset).toHaveBeenCalledOnce()
@@ -170,13 +170,13 @@ describe('ProtocolManager Liquid PSET fail-closed + routing', () => {
     const adapter = liquidAdapter()
     const m = new ProtocolManager({
       defaultProtocol: 'LIQUID',
+      grantId: 'contract-ui',
       policy: {
         mode: 'deny',
         grants: [{ id: 'contract-ui', operations: ['blindLiquidPset'], protocols: ['LIQUID'] }],
       },
     })
     m.registerAdapter(adapter)
-    m.setActiveGrant('contract-ui')
     await expect(m.blindLiquidPset('pset')).resolves.toBe('blind:pset')
     expect(adapter.blindLiquidPset).toHaveBeenCalledOnce()
   })

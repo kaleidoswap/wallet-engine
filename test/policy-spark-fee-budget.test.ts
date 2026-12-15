@@ -78,8 +78,12 @@ function wdkAdapter(wallet: any) {
   })
 }
 
-function managerWith(policy: SigningPolicy | undefined, adapter: SparkAdapter | SparkWdkAdapter) {
-  const manager = new ProtocolManager({ policy })
+function managerWith(
+  policy: SigningPolicy | undefined,
+  adapter: SparkAdapter | SparkWdkAdapter,
+  grantId?: string,
+) {
+  const manager = new ProtocolManager({ policy, grantId })
   manager.registerAdapter(adapter)
   ;(manager as any).activeProtocol = 'SPARK'
   return manager
@@ -144,8 +148,8 @@ describe.each([
     const manager = managerWith(
       { mode: 'deny', grants: [{ id: 'app', operations: ['send'], maxAmountSat: 1000 }] },
       make(wallet),
+      'app',
     )
-    manager.setActiveGrant('app')
     await expect(manager.sendPayment({ invoice: INV_1000, maxFeeSats: 1 })).rejects.toMatchObject({ code: 'AMOUNT_OVER_GRANT_LIMIT' })
     await manager.sendPayment({ invoice: INV_1000, maxFeeSats: 0 })
     expect(wallet.payLightningInvoice).toHaveBeenCalledTimes(1)

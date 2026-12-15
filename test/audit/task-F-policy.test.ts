@@ -161,10 +161,9 @@ describe('F4: signing ops evade all spend caps', () => {
   })
   it('manager.signPsbt signs under the same capped, default-deny policy', async () => {
     const { adapter, state } = stubAdapter('SPARK')
-    const manager = new ProtocolManager({ policy })
+    const manager = new ProtocolManager({ policy, grantId: 'g' })
     manager.registerAdapter(adapter)
     await manager.connect('SPARK', { protocol: 'SPARK' })
-    manager.setActiveGrant('g')
     // A drain PSBT: no amount is ever extracted or compared against the cap.
     await manager.signPsbt('70736274ff') // policy passes, adapter signs
     expect(state.psbtsSigned).toEqual(['70736274ff'])

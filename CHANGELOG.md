@@ -7,6 +7,12 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** pass `grantId` to `new ProtocolManager({ policy, grantId })`
+  instead of calling `setActiveGrant()`. Hosts should create a separate manager
+  for each caller. Omit `grantId` for an unscoped manager.
+
 ## [1.0.0-beta.113] - 2026-12-11
 
 ### Added
