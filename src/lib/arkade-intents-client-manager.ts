@@ -85,20 +85,21 @@ async function defaultStore(wallet: IWallet, network?: string): Promise<ArkadeIn
 const VENUE_SLOT = "venue";
 
 class ArkadeIntentsClientManager {
-  private venue: ArkadeIntentsVenueLike | null = null;
+  #venue: ArkadeIntentsVenueLike | null = null;
   /** The record store the live venue was built with. */
-  private venueStore: unknown = null;
+  #venueStore: unknown = null;
   /** The wallet whose signing capability the live venue holds. */
-  private venueWallet: IWallet | null = null;
+  #venueWallet: IWallet | null = null;
   private transport: unknown = null;
   /** Bind fund-moving venue operations to the wallet that initialized them. */
   private readonly session = new WalletSessionGuard({ name: "ArkadeIntentsClientManager" });
 
   /** Share same-wallet initialization and discard stale attempts after disposal. */
   async initialize(wallet: IWallet, options: ArkadeIntentsInitOptions): Promise<void> {
-    if (this.venue && this.venueWallet === wallet) return;
-    if (this.venue) {
-      this.releaseVenue(this.venue);
+    if (!wallet) throw new Error("Arkade Intents requires a connected wallet");
+    if (this.isInitialized(wallet)) return;
+    if (this.#venue) {
+      this.releaseVenue(this.#venue);
     }
     return this.session.begin(VENUE_SLOT, wallet, (attempt) =>
       this._doInitialize(wallet, options, attempt),
@@ -122,16 +123,16 @@ class ArkadeIntentsClientManager {
         assetSwapRepository: options.assetSwapRepository,
       }) as ArkadeIntentsVenueLike;
       if (!(await attempt.claim(() => this.closeTransport(options.transport)))) return;
-      this.venue = venue;
-      this.venueStore = store;
-      this.venueWallet = wallet;
+      this.#venue = venue;
+      this.#venueStore = store;
+      this.#venueWallet = wallet;
       this.transport = options.transport;
       log.info("[ArkadeIntentsClientManager] Initialized");
     } catch (error) {
       if (attempt.isCurrent) {
-        this.venue = null;
-        this.venueStore = null;
-        this.venueWallet = null;
+        this.#venue = null;
+        this.#venueStore = null;
+        this.#venueWallet = null;
         this.transport = null;
       }
       log.warn("[ArkadeIntentsClientManager] Initialization failed:", error);
@@ -139,43 +140,44 @@ class ArkadeIntentsClientManager {
     }
   }
 
-  isInitialized(): boolean {
-    return this.venue !== null;
+  isInitialized(wallet: IWallet): boolean {
+    return this.#venue !== null && this.#venueWallet === wallet;
   }
 
-  getVenue(): ArkadeIntentsVenueLike {
-    if (!this.venue) {
+  /** Return the live venue only to the wallet it was initialized with. */
+  getVenue(wallet: IWallet): ArkadeIntentsVenueLike | null {
+    if (!this.#venue) {
       throw new Error("Arkade Intents venue not initialized. Call initialize() first.");
     }
-    return this.venue;
+    return this.#venueWallet === wallet ? this.#venue : null;
   }
 
-  /** The live venue's record store, or null when none is live. */
-  getStore(): unknown {
-    return this.venue ? this.venueStore : null;
+  /** The wallet's live venue store, or null when it does not own the venue. */
+  getStore(wallet: IWallet): unknown {
+    return this.#venue && this.#venueWallet === wallet ? this.#venueStore : null;
   }
 
   async dispose(): Promise<void> {
     this.session.invalidate();
-    if (!this.venue && !this.transport) return;
+    if (!this.#venue && !this.transport) return;
     // The venue holds no timers or sockets; the transport may (a Nostr
     // relay pool keeps a live subscription). Close is best-effort — the
     // interface doesn't require one.
     this.closeTransport(this.transport);
-    this.venue = null;
-    this.venueStore = null;
-    this.venueWallet = null;
+    this.#venue = null;
+    this.#venueStore = null;
+    this.#venueWallet = null;
     this.transport = null;
     log.info("[ArkadeIntentsClientManager] Disposed");
   }
 
   /** Release only the venue instance observed by the wallet-switch caller. */
   private releaseVenue(expected: ArkadeIntentsVenueLike): void {
-    if (!this.session.releaseIf(this.venue, expected)) return;
+    if (!this.session.releaseIf(this.#venue, expected)) return;
     this.closeTransport(this.transport);
-    this.venue = null;
-    this.venueStore = null;
-    this.venueWallet = null;
+    this.#venue = null;
+    this.#venueStore = null;
+    this.#venueWallet = null;
     this.transport = null;
   }
 

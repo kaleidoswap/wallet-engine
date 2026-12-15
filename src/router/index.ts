@@ -50,52 +50,52 @@ function canSettleDirectly(protocol: ProtocolType, dest: ClassifiedDestination, 
 }
 
 export interface SendRoute {
-  protocol: ProtocolType
-  /** @deprecated Direct calls bypass `ProtocolManager` policy gates. */
-  adapter: IProtocolAdapter
-  layer: Layer | null
+  readonly protocol: ProtocolType
+  readonly layer: Layer | null
   /** True when this protocol can pay the destination directly (no swap). */
-  direct: boolean
+  readonly direct: boolean
 }
 
 export interface SendResolution {
-  destination: ClassifiedDestination
+  readonly destination: Readonly<Omit<ClassifiedDestination, 'candidates'> & { candidates: readonly ProtocolType[] }>
   /** Routes that can pay the destination directly, best-first. */
-  routes: SendRoute[]
+  readonly routes: readonly SendRoute[]
   /** The auto-selected route for lite mode (first direct route), or null. */
-  best: SendRoute | null
+  readonly best: SendRoute | null
 }
 
 export interface ReceiveRoute {
-  protocol: ProtocolType
-  /** @deprecated Use policy-checked manager methods for signing or funds. */
-  adapter: IProtocolAdapter
-  layer: Layer
+  readonly protocol: ProtocolType
+  readonly layer: Layer
 }
 
 /** A send route through a specific rail of a unified payment URI. */
 export interface UnifiedSendRoute extends SendRoute {
   /** Which embedded rail this route pays through (lno/lightning/spark/…/onchain). */
-  rail: Rail
+  readonly rail: Rail
   /** The payable value for this rail (invoice/offer/address). */
-  value: string
+  readonly value: string
 }
 
 export interface UnifiedSendResolution {
   /** The parsed unified URI (null when the input was a single raw destination). */
-  source: UnifiedReceiveParams | null
+  readonly source: Readonly<UnifiedReceiveParams> | null
   /** Every payable rail×protocol route, ranked by preference (best first). */
-  routes: UnifiedSendRoute[]
+  readonly routes: readonly UnifiedSendRoute[]
   /** Highest-ranked direct route; a ranking hint, not payment authorization. */
-  best: UnifiedSendRoute | null
+  readonly best: UnifiedSendRoute | null
 }
 
 export class CrossProtocolRouter {
-  constructor(private registry: ProtocolAdapterRegistry) {}
+  readonly #registry: ProtocolAdapterRegistry
+
+  constructor(registry: ProtocolAdapterRegistry) {
+    this.#registry = registry
+  }
 
   /** Only adapters that are registered AND connected are eligible to route. */
-  private connected(protocol: ProtocolType): IProtocolAdapter | null {
-    const a = this.registry.get(protocol)
+  #connected(protocol: ProtocolType): IProtocolAdapter | null {
+    const a = this.#registry.get(protocol)
     return a && a.isConnected() ? a : null
   }
 
@@ -103,23 +103,24 @@ export class CrossProtocolRouter {
    * Resolve how to SEND to a destination string. Lite mode uses `.best`; advanced
    * mode can offer the full `.routes` list.
    */
-  resolveSend(destination: string): SendResolution {
-    const classified = classifyDestination(destination)
+  resolveSend(input: string): SendResolution {
+    const classified = classifyDestination(input)
     const routes: SendRoute[] = []
 
     for (const protocol of classified.candidates) {
-      const adapter = this.connected(protocol)
+      const adapter = this.#connected(protocol)
       if (!adapter) continue
       // `direct` is verified against the capability manifest, not assumed: lite
       // mode's auto-route must never claim a protocol can pay directly when the
       // manifest disagrees.
       const direct = canSettleDirectly(protocol, classified, adapter)
-      routes.push({ protocol, adapter, layer: classified.layer, direct })
+      routes.push(Object.freeze({ protocol, layer: classified.layer, direct }))
     }
 
     // Direct routes first, so `best` is always a genuinely-direct route (or null).
     routes.sort((a, b) => Number(b.direct) - Number(a.direct))
-    return { destination: classified, routes, best: routes.find((r) => r.direct) ?? null }
+    const destination = Object.freeze({ ...classified, candidates: Object.freeze([...classified.candidates]) })
+    return Object.freeze({ destination, routes: Object.freeze(routes), best: routes.find((r) => r.direct) ?? null })
   }
 
   /**
@@ -140,12 +141,12 @@ export class CrossProtocolRouter {
     // Not a unified `bitcoin:` URI → treat as a single raw destination.
     if (!parsed) {
       const r = this.resolveSend(uri)
-      const routes: UnifiedSendRoute[] = r.routes.map((rt) => ({
+      const routes: UnifiedSendRoute[] = r.routes.map((rt) => Object.freeze({
         ...rt,
         rail: railOfKind(r.destination.kind),
         value: r.destination.value,
       }))
-      return { source: null, routes, best: routes.find((rt) => rt.direct) ?? null }
+      return Object.freeze({ source: null, routes: Object.freeze(routes), best: routes.find((rt) => rt.direct) ?? null })
     }
 
     // Collect the (rail, payable value) pairs actually present in the URI.
@@ -163,18 +164,17 @@ export class CrossProtocolRouter {
       // Classify each rail's value through the same single source of truth.
       const classified = classifyDestination(value)
       for (const protocol of classified.candidates) {
-        const adapter = this.connected(protocol)
+        const adapter = this.#connected(protocol)
         if (!adapter) continue
-        routes.push({
+        routes.push(Object.freeze({
           protocol,
-          adapter,
           layer: classified.layer,
           direct: canSettleDirectly(protocol, classified, adapter),
           // The parameter name is only a hint; a mismatched value must be
           // labelled by what the selected adapter will actually pay.
           rail: railOfKind(classified.kind),
           value,
-        })
+        }))
       }
     }
 
@@ -186,35 +186,33 @@ export class CrossProtocolRouter {
       return compareByPreference(a, b, layerPref)
     })
 
-    return { source: parsed, routes, best: routes.find((r) => r.direct) ?? null }
+    return Object.freeze({
+      source: Object.freeze(parsed),
+      routes: Object.freeze(routes),
+      best: routes.find((r) => r.direct) ?? null,
+    })
   }
 
   /**
    * Which protocols can RECEIVE on a given layer, e.g. to show the available
    * "receive over Lightning / Spark / on-chain" options.
    */
-  resolveReceive(layer: Layer): ReceiveRoute[] {
+  resolveReceive(layer: Layer): readonly ReceiveRoute[] {
     const out: ReceiveRoute[] = []
-    for (const protocol of this.registry.getSupportedProtocols()) {
+    for (const protocol of this.#registry.getSupportedProtocols()) {
       const caps = getCapabilities(protocol)
       if (!caps.layers.includes(layer)) continue
-      const adapter = this.connected(protocol)
+      const adapter = this.#connected(protocol)
       if (!adapter) continue
       if (layer === 'BTC_LN' && !adapterOffers(protocol, adapter, 'lightning-receive')) continue
-      out.push({ protocol, adapter, layer })
+      out.push(Object.freeze({ protocol, layer }))
     }
-    return out
+    return Object.freeze(out)
   }
 
-  /**
-   * Which registered+connected protocols hold/transfer a given asset family.
-   * `assetFamily`: 'BTC' or a caller-resolved asset id.
-   */
-  resolveByCapability(predicate: (protocol: ProtocolType) => boolean): IProtocolAdapter[] {
-    return this.registry
-      .getSupportedProtocols()
-      .filter(predicate)
-      .map((p) => this.connected(p))
-      .filter((a): a is IProtocolAdapter => a != null)
+  /** Connected protocols matching a host capability check. */
+  resolveByCapability(predicate: (protocol: ProtocolType) => boolean): readonly ProtocolType[] {
+    return Object.freeze(this.#registry.getSupportedProtocols()
+      .filter((protocol) => predicate(protocol) && this.#connected(protocol) !== null))
   }
 }

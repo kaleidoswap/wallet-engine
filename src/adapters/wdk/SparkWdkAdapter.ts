@@ -38,7 +38,7 @@ import { getCapabilities } from '../../capabilities'
 import { PROTOCOL_OPERATIONS } from '../../capabilities/operations'
 import { loadWdkModule } from './moduleLoader'
 import { decodeBolt11, isBolt11 } from '../../lib/bolt11'
-import { resolveSparkMaxFeeSats } from '../../lib/spark-fee-budget'
+import { resolveSparkMaxFeeSats, sparkWithdrawalFeeSats } from '../../lib/spark-fee-budget'
 import {
   findLightningSendForInvoice,
   getLightningSendStatus,
@@ -533,24 +533,11 @@ export class SparkWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter 
 
       // 3) On-chain BTC withdrawal (cooperative exit) via the raw wallet — the
       //    WDK withdraw option shape differs; use the proven native path.
-      const wallet = this.rawWallet
-      const feeQuote: any = await wallet.getWithdrawalFeeQuote({
-        amountSats: request.amount ?? 0,
-        withdrawalAddress: destination,
-      })
-      if (!feeQuote) throw new Error('Failed to get withdrawal fee quote for on-chain exit')
-      const feeAmountSats =
-        (feeQuote.l1BroadcastFeeMedium?.originalValue ?? 0) + (feeQuote.userFeeMedium?.originalValue ?? 0)
-      const result: any = await wallet.withdraw({
-        onchainAddress: destination,
-        amountSats: request.amount ?? 0,
-        exitSpeed: this.sdk?.ExitSpeed?.MEDIUM ?? 'MEDIUM',
-        feeQuoteId: feeQuote.id,
-        feeAmountSats,
-      })
+      const amount = request.amount ?? 0
+      const result = await this.withdrawOnchain(destination, amount)
       return {
         paymentHash: result?.id ?? '',
-        amount: request.amount ?? 0,
+        amount,
         fee: result?.fee?.originalValue ?? 0,
         status: 'pending',
         timestamp,
@@ -962,25 +949,30 @@ export class SparkWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter 
   }
 
   // --- On-chain / asset send ---------------------------------------------
+  private async withdrawOnchain(onchainAddress: string, amountSats: number): Promise<
+    Record<string, unknown> & { id?: string; fee?: { originalValue?: number } }
+  > {
+    const wallet = this.rawWallet
+    const quote = await wallet.getWithdrawalFeeQuote({ amountSats, withdrawalAddress: onchainAddress })
+    if (!quote) throw new Error('Failed to get withdrawal fee quote')
+    const feeAmountSats = sparkWithdrawalFeeSats(
+      amountSats,
+      quote.l1BroadcastFeeMedium?.originalValue,
+      quote.userFeeMedium?.originalValue,
+    )
+    return wallet.withdraw({
+      onchainAddress,
+      amountSats,
+      exitSpeed: this.sdk?.ExitSpeed?.MEDIUM ?? 'MEDIUM',
+      feeQuoteId: quote.id,
+      feeAmountSats,
+    })
+  }
+
   async sendBtcOnchain(params: { address: string; amount: number; feeRate?: number }): Promise<Record<string, unknown>> {
     this.assertConnected()
-    const wallet = this.rawWallet
     try {
-      const feeQuote: any = await wallet.getWithdrawalFeeQuote({
-        amountSats: params.amount,
-        withdrawalAddress: params.address,
-      })
-      if (!feeQuote) throw new Error('Failed to get withdrawal fee quote')
-      const feeAmountSats =
-        (feeQuote.l1BroadcastFeeMedium?.originalValue ?? 0) + (feeQuote.userFeeMedium?.originalValue ?? 0)
-      const result: any = await wallet.withdraw({
-        onchainAddress: params.address,
-        amountSats: params.amount,
-        exitSpeed: this.sdk?.ExitSpeed?.MEDIUM ?? 'MEDIUM',
-        feeQuoteId: feeQuote.id,
-        feeAmountSats,
-      })
-      return result as Record<string, unknown>
+      return await this.withdrawOnchain(params.address, params.amount)
     } finally {
       invalidateSparkBalanceCache()
     }

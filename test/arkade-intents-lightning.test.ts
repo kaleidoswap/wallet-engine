@@ -120,6 +120,7 @@ function fakeVenue(store: ArkadeIntentsStore, opts: { feeSats?: number; refuse?:
 function setup(o: { network?: string; feeSats?: number; refuse?: unknown; maxFeeBps?: number; card?: unknown; covclaimdPubkey?: string; now?: () => number; store?: ArkadeIntentsStore; wallet?: unknown } = {}) {
   const store = o.store ?? new ArkadeIntentsStore(memoryStorage())
   const venue = fakeVenue(store, o)
+  const owner = o.wallet ?? {}
   vi.spyOn(arkadeIntentsClientManager, 'isInitialized').mockReturnValue(true)
   vi.spyOn(arkadeIntentsClientManager, 'getVenue').mockReturnValue(venue as never)
   const fund = vi.fn(async () => 'fund-txid')
@@ -128,14 +129,14 @@ function setup(o: { network?: string; feeSats?: number; refuse?: unknown; maxFee
   )
   const intents = new ArkadeIntentsLightning({
     config: { solverUrl: 'https://solver.test/v2', fetch: fetch as never, maxFeeBps: o.maxFeeBps, covclaimdPubkey: o.covclaimdPubkey },
-    getWallet: () => o.wallet ?? {},
+    getWallet: () => owner,
     fund,
     getNetwork: async () => o.network ?? 'mutinynet',
     arkServerUrl: 'https://ark.test',
     now: o.now ?? (() => NOW),
     store,
   })
-  return { store, venue, fund, fetch, intents }
+  return { store, venue, fund, fetch, intents, owner }
 }
 
 beforeEach(() => {
@@ -309,8 +310,25 @@ describe('Ark -> Lightning (two-step send)', () => {
 })
 
 describe('funding safety', () => {
+  it('keeps pending sends separate across wallets with the same RFQ id', async () => {
+    const { intents, fund } = setup()
+    const quote = await intents.quoteSend(INV_5000)
+    let finish!: () => void
+    fund.mockImplementationOnce(() => new Promise<string>((resolve) => { finish = () => resolve('sent') }))
+    const first = intents.executeSend(quote.id)
+    await vi.waitFor(() => expect(fund).toHaveBeenCalledOnce())
+    const other = setup()
+    try {
+      await expect(other.intents.executeSend(quote.id)).rejects.toMatchObject({ code: 'QUOTE_NOT_FOUND' })
+      expect(other.fund).not.toHaveBeenCalled()
+    } finally {
+      finish()
+      await first
+    }
+  })
+
   it('concurrent executeSend calls fund the lockup once', async () => {
-    const { intents, fund, store } = setup()
+    const { intents, fund, store, owner } = setup()
     let release!: () => void
     fund.mockImplementationOnce(() => new Promise<string>((done) => (release = () => done('fund-txid'))))
     const q = await intents.quoteSend(INV_5000)
@@ -319,7 +337,7 @@ describe('funding safety', () => {
     // Another engine instance on the same wallet (e.g. the other adapter).
     const other = new ArkadeIntentsLightning({
       config: { solverUrl: 'https://solver.test/v2' },
-      getWallet: () => ({}),
+      getWallet: () => owner,
       fund,
       getNetwork: async () => 'mutinynet',
       arkServerUrl: 'https://ark.test',
@@ -368,7 +386,7 @@ describe('funding safety', () => {
       vi.spyOn(manager, 'getVenue').mockReturnValue(venue as never)
       const intents = new lightning.ArkadeIntentsLightning({
         config: { solverUrl: 'https://solver.test/v2', fetch: (async () => new Response('', { status: 404 })) as never },
-        getWallet: () => ({}),
+        getWallet: vi.fn().mockReturnValue({}),
         fund,
         getNetwork: async () => 'mutinynet',
         arkServerUrl: '',
@@ -528,7 +546,7 @@ describe('Lightning -> Ark (receive + claim)', () => {
     await intents.reconcile()
     expect(venue.reconcile).toHaveBeenCalled()
     // A new engine instance over the same storage sees the pending claim.
-    const again = new ArkadeIntentsLightning({ config: {}, getWallet: () => ({}), fund: vi.fn(), getNetwork: async () => 'mutinynet', arkServerUrl: '', store, now: () => NOW })
+    const again = new ArkadeIntentsLightning({ config: {}, getWallet: vi.fn().mockReturnValue({}), fund: vi.fn(), getNetwork: async () => 'mutinynet', arkServerUrl: '', store, now: () => NOW })
     expect((await again.listSwaps()).map((s) => [s.id, s.status])).toContainEqual([r.id, 'pending'])
   })
 
@@ -560,7 +578,7 @@ describe('without a venue', () => {
   it('fails with NOT_CONFIGURED and moves nothing', async () => {
     vi.spyOn(arkadeIntentsClientManager, 'isInitialized').mockReturnValue(false)
     const fund = vi.fn()
-    const intents = new ArkadeIntentsLightning({ config: { enabled: false }, getWallet: () => ({}), fund, getNetwork: async () => 'mutinynet', arkServerUrl: '' })
+    const intents = new ArkadeIntentsLightning({ config: { enabled: false }, getWallet: vi.fn().mockReturnValue({}), fund, getNetwork: async () => 'mutinynet', arkServerUrl: '' })
     expect(intents.isAvailable()).toBe(false)
     await expect(intents.quoteSend(INV_5000)).rejects.toMatchObject({ code: 'NOT_CONFIGURED' })
     expect(fund).not.toHaveBeenCalled()

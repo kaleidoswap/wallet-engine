@@ -97,6 +97,26 @@ export interface BalanceRefreshResult {
   error?: unknown
 }
 
+type ExecutionQuote = Quote & { receiverAddress?: string; rfqId?: string }
+
+/** Pin the RFQ and its base-unit amounts before policy evaluation or any async work. */
+function snapshotQuote(quote: ExecutionQuote, protocol: ProtocolType): Readonly<ExecutionQuote> {
+  const snapshot = { ...quote }
+  const { id, rfqId, fromAsset, toAsset, fromAmount, toAmount, expiresAt, receiverAddress } = snapshot
+  if (typeof id !== 'string' || !id || (rfqId !== undefined && rfqId !== id) ||
+      typeof fromAsset !== 'string' || !fromAsset || typeof toAsset !== 'string' || !toAsset ||
+      !Number.isFinite(expiresAt) || (receiverAddress !== undefined && typeof receiverAddress !== 'string')) {
+    throw new ProtocolError('Invalid swap quote terms', protocol, 'BAD_QUOTE')
+  }
+  if (!Number.isSafeInteger(fromAmount) || fromAmount <= 0 ||
+      !Number.isSafeInteger(toAmount) || toAmount <= 0) {
+    throw new ProtocolError('Swap amounts must be positive safe integers', protocol, 'BAD_AMOUNT')
+  }
+  const fee = { ...snapshot.fee }
+  if (fee.breakdown) fee.breakdown = Object.freeze({ ...fee.breakdown })
+  return Object.freeze({ ...snapshot, fee: Object.freeze(fee) })
+}
+
 export class ProtocolManager {
   private registry: ProtocolAdapterRegistry
   private activeProtocol: ProtocolType | null = null
@@ -450,10 +470,20 @@ export class ProtocolManager {
   }
 
   async sendPayment(request: PaymentRequest): Promise<PaymentResult> {
-    // Snapshot the payment before asynchronous decoding and authorise that same request.
+    if (!this.activeProtocol) throw new Error('No active protocol set')
+    return this.sendPaymentVia(this.activeProtocol, request)
+  }
+
+  /** Pay via a selected protocol without changing the manager's active selection. */
+  async sendPaymentVia(protocol: ProtocolType, request: PaymentRequest): Promise<PaymentResult> {
+    const adapter = this.registry.get(protocol)
+    if (!adapter) throw new Error(`Adapter not found for protocol: ${protocol}`)
+    if (!adapter.isConnected()) {
+      throw new ProtocolError(`Protocol not connected: ${protocol}`, protocol, 'NOT_CONNECTED')
+    }
+    // The manager owns the caller's grant. Pin the protocol and request before decoding.
     request = { ...request }
-    const adapter = this.getActiveAdapterUnchecked()
-    if (this.policy && PROTOCOL_CAPABILITIES[adapter.protocolName].decodesNativePaymentTerms &&
+    if (this.policy && PROTOCOL_CAPABILITIES[protocol].decodesNativePaymentTerms &&
         !isBolt11(stripLightningScheme(request.invoice))) {
       try {
         const decoded = await adapter.decodeInvoice(request.invoice)
@@ -469,6 +499,7 @@ export class ProtocolManager {
     }
     const asset = await this.resolveSendAssetTerms(adapter, request)
     this.enforce('send', {
+      protocol,
       amountSat: this.resolveSendAuthorizedSat(adapter, request),
       destination: request.invoice,
       ...asset,
@@ -733,17 +764,19 @@ export class ProtocolManager {
   }
 
   async executeSwap(quote: Quote): Promise<SwapResult> {
-    const receiverAddress = (quote as Quote & { receiverAddress?: unknown }).receiverAddress
+    const adapter = this.getActiveAdapterUnchecked()
+    const protocol = adapter.protocolName
+    const approvedQuote = snapshotQuote(quote, protocol)
     // A satoshi cap cannot bound another asset without a price oracle; send its
     // raw base units to the per-asset policy instead.
-    const fromIsSats = isBtcAssetId(quote.fromAsset)
+    const fromIsSats = isBtcAssetId(approvedQuote.fromAsset)
     this.enforce('swap', {
-      amountSat: fromIsSats ? quote.fromAmount : undefined,
-      assetId: fromIsSats ? undefined : quote.fromAsset,
-      assetAmount: fromIsSats ? undefined : String(quote.fromAmount),
-      destination: typeof receiverAddress === 'string' ? receiverAddress : undefined,
+      protocol,
+      amountSat: fromIsSats ? approvedQuote.fromAmount : undefined,
+      assetId: fromIsSats ? undefined : approvedQuote.fromAsset,
+      assetAmount: fromIsSats ? undefined : String(approvedQuote.fromAmount),
+      destination: approvedQuote.receiverAddress,
     })
-    const adapter = this.getActiveAdapterUnchecked()
     if (!adapter.supportsSwaps() || !adapter.executeSwap) {
       throw new ProtocolError(
         'Swaps not supported by active protocol',
@@ -751,7 +784,7 @@ export class ProtocolManager {
         'NOT_SUPPORTED'
       )
     }
-    return adapter.executeSwap(quote)
+    return adapter.executeSwap(approvedQuote)
   }
 
   /** Enumerate non-terminal swaps retained by the active adapter. */

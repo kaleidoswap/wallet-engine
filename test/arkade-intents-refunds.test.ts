@@ -136,10 +136,11 @@ function setup(over: Partial<World> = {}, storage = memoryStorage()) {
   vi.spyOn(arkadeIntentsClientManager, 'isInitialized').mockReturnValue(true)
   vi.spyOn(arkadeIntentsClientManager, 'getVenue').mockReturnValue(venue as never)
   const fund = vi.fn(async () => 'fund-txid')
+  const owner = {}
   const make = () =>
     new ArkadeIntentsLightning({
       config: { solverUrl: 'https://solver.test/v2', reconcileIntervalMs: 0, fetch: (async () => new Response('', { status: 404 })) as never },
-      getWallet: () => ({}),
+      getWallet: () => owner,
       fund,
       getNetwork: async () => 'mutinynet',
       arkServerUrl: 'https://ark.test',
@@ -231,7 +232,7 @@ describe('Ark -> LN refunds', () => {
     s.world.now = LOCKTIME + 5
     const fresh = new ArkadeIntentsLightning({
       config: { solverUrl: 'https://solver.test/v2', reconcileIntervalMs: 30_000 },
-      getWallet: () => ({}),
+      getWallet: vi.fn().mockReturnValue({}),
       fund: vi.fn(),
       getNetwork: async () => 'mutinynet',
       arkServerUrl: '',
@@ -249,7 +250,7 @@ describe('Ark -> LN refunds', () => {
     const q = await funded(s)
     const bg = new ArkadeIntentsLightning({
       config: { solverUrl: 'https://solver.test/v2', reconcileIntervalMs: 30_000 },
-      getWallet: () => ({}),
+      getWallet: vi.fn().mockReturnValue({}),
       fund: vi.fn(),
       getNetwork: async () => 'mutinynet',
       arkServerUrl: '',
