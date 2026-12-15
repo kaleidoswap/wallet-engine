@@ -7,6 +7,8 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+## [1.0.0-beta.114] - 2026-12-15
+
 ### Changed
 
 - **Breaking:** pass `grantId` to `new ProtocolManager({ policy, grantId })`
