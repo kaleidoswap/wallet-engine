@@ -520,6 +520,10 @@ export class ArkadeWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter
     return this.requireIntents().reconcile()
   }
 
+  defaultLightningFeeSats(amountSats: number): number | undefined {
+    return this.intents?.feeCeiling(amountSats)
+  }
+
   // --- Send ---------------------------------------------------------------
   async sendPayment(request: PaymentRequest): Promise<PaymentResult> {
     this.assertConnected()

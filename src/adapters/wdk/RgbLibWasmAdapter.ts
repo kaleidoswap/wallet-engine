@@ -2051,9 +2051,13 @@ export class RgbLibWasmAdapter
     opts: { feeRate?: number; minConfirmations?: number; donation?: boolean }
   }> {
     this.assertConnected()
-    const amount = Number(params.amount ?? params.assignment?.value ?? 0)
-    if (!Number.isFinite(amount) || amount <= 0) {
-      throw new ProtocolError('RGB-L1 asset send requires a positive amount', 'RGB_L1', 'INVALID_REQUEST')
+    const assignment = params.assignment ? { ...params.assignment } : undefined
+    const amount = params.amount ?? assignment?.value ?? 0
+    if (assignment?.value !== undefined && assignment.value !== amount) {
+      throw new ProtocolError('RGB-L1 amount and assignment must agree', 'RGB_L1', 'INVALID_REQUEST')
+    }
+    if (!Number.isSafeInteger(amount) || amount <= 0) {
+      throw new ProtocolError('RGB-L1 asset send requires a positive safe integer amount', 'RGB_L1', 'INVALID_REQUEST')
     }
     const invoice = [params.invoice, params.recipient, params.recipientId].find(isRgbInvoice)
     if (!invoice) {
@@ -2094,7 +2098,7 @@ export class RgbLibWasmAdapter
     }
     const recipient: Record<string, unknown> = {
       recipientId: target.recipientId,
-      assignment: toRgbLibAssignment(params.assignment, amount, nonFungible),
+      assignment: toRgbLibAssignment(assignment, amount, nonFungible),
       transportEndpoints,
       publicKey: target.publicKey,
       encryption: target.encryption ?? 'Required',
@@ -2604,7 +2608,7 @@ function toRgbLibAssignment(
   if (assignment?.type && !accepted.includes(assignment.type)) {
     throw new ProtocolError(`Unsupported RGB-L1 assignment type: ${assignment.type}`, 'RGB_L1', 'INVALID_REQUEST')
   }
-  return nonFungible ? 'NonFungible' : { Fungible: Math.round(amount) }
+  return nonFungible ? 'NonFungible' : { Fungible: amount }
 }
 
 const MEDIA_MIME = /^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/i

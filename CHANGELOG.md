@@ -14,6 +14,13 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
   hold separate funds, so persist the choice per wallet and give each its own
   `storage`.
 
+### Changed
+
+- **Breaking:** chain swap creation requires a source-chain `refundAddress`.
+  Older records need an explicit source address before refunding.
+- Payment limits include the Lightning funding fee budget on Arkade and Spark.
+- RGB-L1 sends and previews require exact positive safe integers in base units.
+
 ## [1.0.0-beta.118] - 2026-12-23
 
 ### Added

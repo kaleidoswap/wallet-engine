@@ -7,9 +7,10 @@
  */
 
 import { ProtocolError } from '../types/base'
+import { SPARK_LIGHTNING_FEE_BUDGET } from '../capabilities/index'
 
 /** Fee ceiling applied when a caller gives none. */
-export const DEFAULT_SPARK_MAX_FEE_SATS = 1000
+export const DEFAULT_SPARK_MAX_FEE_SATS = SPARK_LIGHTNING_FEE_BUDGET.defaultMaxFeeSats
 
 /**
  * Hard ceiling for an on-chain withdrawal fee: the protocol never

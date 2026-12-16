@@ -29,6 +29,9 @@ class MemoryStorage implements IStorageProvider {
 
 const KEY = { publicKey: '02'.padEnd(66, 'a'), secretKey: 'ff'.padEnd(64, '0') }
 const PREIMAGE = { preimage: 'aa'.repeat(32), sha256: 'bb'.repeat(32), hash160: 'cc'.repeat(20) }
+const BTC_REGTEST_ADDRESS = 'bcrt1pzflae0sdljvlsacfdce8aum8dtgd2f5fvpjujze8wa6azh45z8wsg0ulw9'
+const BTC_MAINNET_ADDRESS = 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4'
+const LIQUID_REGTEST_ADDRESS = 'ert1q25jaaa5xx0m596uz3gltyaqea2vptae4zgjav0'
 
 /** Pair card in the maker's shape: camelCase, 64-bit fields as bigint. */
 const PAIR = {
@@ -208,6 +211,7 @@ describe('createSwap', () => {
     amountSat: 100_000,
     minReceiveAmountSat: 99_000,
     destinationAddress: 'el1qdestination',
+    refundAddress: BTC_REGTEST_ADDRESS,
   }
 
   it.each([undefined, 0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])(
@@ -248,7 +252,44 @@ describe('createSwap', () => {
     const swap = new BoltzChainSwap({ mnemonic: 'test mnemonic', chainData: creationChainData }, store)
     const record = await swap.createSwap(PARAMS)
     expect(record.phase).toBe('created')
-    expect(await store.get('swap-1')).toMatchObject({ swapId: 'swap-1', index: 0 })
+    expect(await store.get('swap-1')).toMatchObject({
+      swapId: 'swap-1',
+      index: 0,
+      destinationAddress: PARAMS.destinationAddress,
+      refundAddress: BTC_REGTEST_ADDRESS,
+    })
+  })
+
+  it.each([
+    ['destination-chain address', LIQUID_REGTEST_ADDRESS],
+    ['different-network address', BTC_MAINNET_ADDRESS],
+    ['invalid address', 'bcrt1qnot-valid'],
+  ])('rejects a %s as the source-chain refund address', async (_label, refundAddress) => {
+    const store = new BoltzChainSwapStore(new MemoryStorage())
+    const swap = new BoltzChainSwap({ mnemonic: 'test mnemonic', chainData: creationChainData }, store)
+    await expect(swap.createSwap({ ...PARAMS, refundAddress }))
+      .rejects.toMatchObject({ code: 'INVALID_ADDRESS' })
+    expect(await store.get('swap-1')).toBeNull()
+  })
+
+  it('requires a source-chain refund address', async () => {
+    const { refundAddress: _omitted, ...withoutRefund } = PARAMS
+    await expect(makeSwap().createSwap(withoutRefund as any))
+      .rejects.toMatchObject({ code: 'NO_ADDRESS' })
+  })
+
+  it('accepts a validated Liquid refund address for the reverse swap direction', async () => {
+    const record = await makeSwap().createSwap({
+      ...PARAMS,
+      fromLayer: 'BTC_LIQUID',
+      toLayer: 'BTC_L1',
+      refundAddress: LIQUID_REGTEST_ADDRESS,
+    })
+    expect(record).toMatchObject({
+      from: 'L-BTC',
+      to: 'BTC',
+      refundAddress: LIQUID_REGTEST_ADDRESS,
+    })
   })
 
   it('rejects a maker response that changes the requested funding amount', async () => {
@@ -361,6 +402,7 @@ describe('refund guard', () => {
       amountSat: 100_000,
       minReceiveAmountSat: 99_000,
       destinationAddress: 'el1qdestination',
+      refundAddress: BTC_REGTEST_ADDRESS,
     })
     await expect(swap.refund('swap-1')).rejects.toThrow(/nothing to refund/)
   })
@@ -381,6 +423,7 @@ describe('broadcast result integrity', () => {
     claimTimeoutBlockHeight: 5000,
     lockupAddress: 'bcrt1qlockup',
     destinationAddress: 'el1qdestination',
+    refundAddress: BTC_REGTEST_ADDRESS,
     lockupTxid: 'funding-txid',
     createdAt: 1,
     updatedAt: 1,
@@ -418,6 +461,25 @@ describe('broadcast result integrity', () => {
     const record = await store.get('swap-1')
     expect(record).toMatchObject({ phase: 'refundable' })
     expect(record).not.toHaveProperty('refundTxid')
+  })
+
+  it('refuses a legacy record without a refund address before constructing a transaction', async () => {
+    const store = new BoltzChainSwapStore(new MemoryStorage())
+    const { refundAddress: _omitted, ...legacy } = BASE
+    await store.put({ ...legacy, phase: 'refundable' })
+    let constructed = false
+    const manager = boltzSwapClientManager as any
+    manager.sdk.SwapScript.fromChain = () => {
+      constructed = true
+      return {}
+    }
+
+    const swap = new BoltzChainSwap({ mnemonic: 'test mnemonic' }, store)
+    await expect(swap.refund('swap-1')).rejects.toMatchObject({ code: 'NO_ADDRESS' })
+    expect(constructed).toBe(false)
+    installContentlessBroadcast()
+    await expect(swap.refund('swap-1', BTC_REGTEST_ADDRESS)).rejects.toThrow(/refund transaction id/)
+    expect(await store.get('swap-1')).toMatchObject({ refundAddress: BTC_REGTEST_ADDRESS })
   })
 })
 
@@ -556,6 +618,7 @@ describe('sync', () => {
       amountSat: 100_000,
       minReceiveAmountSat: 99_000,
       destinationAddress: 'el1qdestination',
+      refundAddress: BTC_REGTEST_ADDRESS,
     })
     const updated = await swap.sync('swap-1')
     expect(updated.status).toBe('transaction.claimed')
@@ -572,6 +635,7 @@ describe('sync', () => {
       amountSat: 100_000,
       minReceiveAmountSat: 99_000,
       destinationAddress: 'el1qdestination',
+      refundAddress: BTC_REGTEST_ADDRESS,
     })
     await store.put({ ...created, userLockupSpent: true })
     expect((await swap.sync('swap-1')).userLockupSpent).toBe(true)
@@ -586,6 +650,7 @@ describe('sync', () => {
       amountSat: 100_000,
       minReceiveAmountSat: 99_000,
       destinationAddress: 'el1qdestination',
+      refundAddress: BTC_REGTEST_ADDRESS,
     })
     expect(record.claimTimeoutBlockHeight).toBe(5000)
   })

@@ -180,8 +180,8 @@ describe.each([
   })
 })
 
-describe('the fee budget is Spark-specific', () => {
-  it('a non-Spark adapter is capped on the principal alone', async () => {
+describe('fee budgets apply only to declared Lightning paths', () => {
+  it('an adapter without a fee budget is capped on the principal alone', async () => {
     const manager = new ProtocolManager({ defaultProtocol: 'BTC', policy: { maxAmountSat: 1000 } })
     manager.registerAdapter(new MemoAdapter())
     await manager.connect('BTC', { protocol: 'BTC' })

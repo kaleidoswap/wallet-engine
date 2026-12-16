@@ -170,6 +170,7 @@ describe('manager initialization', () => {
 })
 
 describe('chain swap claim/refund params per SDK version', () => {
+  const REFUND_ADDRESS = 'bcrt1pzflae0sdljvlsacfdce8aum8dtgd2f5fvpjujze8wa6azh45z8wsg0ulw9'
   const RECORD = {
     swapId: 'swap-1',
     index: 0,
@@ -180,6 +181,7 @@ describe('chain swap claim/refund params per SDK version', () => {
     claimTimeoutBlockHeight: 5000,
     lockupAddress: 'bcrt1qlockup',
     destinationAddress: 'el1qdestination',
+    refundAddress: REFUND_ADDRESS,
     lockupTxid: 'funding-txid',
     userLockupSpent: true,
     createdAt: 1,
@@ -229,6 +231,8 @@ describe('chain swap claim/refund params per SDK version', () => {
       expect(params).toMatchObject({ makerBaseUrl: MAKER, network: 'regtest' })
       expect(params).not.toHaveProperty('boltzBaseUrl')
     }
+    expect(seen.claim).toMatchObject({ outputAddress: RECORD.destinationAddress })
+    expect(seen.refund).toMatchObject({ outputAddress: REFUND_ADDRESS })
   })
 
   it('passes boltzBaseUrl to claim and refund on swap-sdk 0.7', async () => {
@@ -237,6 +241,8 @@ describe('chain swap claim/refund params per SDK version', () => {
       expect(params).toMatchObject({ boltzBaseUrl: MAKER, network: 'regtest' })
       expect(params).not.toHaveProperty('makerBaseUrl')
     }
+    expect(seen.claim).toMatchObject({ outputAddress: RECORD.destinationAddress })
+    expect(seen.refund).toMatchObject({ outputAddress: REFUND_ADDRESS })
   })
 })
 

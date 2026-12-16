@@ -110,6 +110,9 @@ export interface ICoreProtocolAdapter {
   createInvoice(request: InvoiceRequest): Promise<Invoice>
   decodeInvoice(invoice: string): Promise<DecodedInvoice>
   sendPayment(request: PaymentRequest): Promise<PaymentResult>
+
+  /** Connection-specific Lightning ceiling for sends without an explicit fee. */
+  defaultLightningFeeSats?(amountSats: number): number | undefined
   getPaymentStatus(paymentHash: string): Promise<PaymentStatus>
 
   // --- Address ---

@@ -244,6 +244,24 @@ describe('RgbLibWasmAdapter', () => {
     expect(seen.expiration).toBeLessThanOrEqual(INVOICE_EXPIRATION - 600)
   })
 
+  it('requires asset send amounts to be positive safe integers', async () => {
+    const sendBegin = vi.fn()
+    const adapter = connected({ sendBegin })
+    const invalid = [
+      { amount: 1.5 },
+      { amount: 2, assignment: { type: 'Fungible', value: 3 } },
+      { amount: Number.MAX_SAFE_INTEGER + 1 },
+      { amount: '2' },
+      { assignment: { type: 'Fungible', value: 1.5 } },
+    ]
+    for (const params of invalid) {
+      await expect(
+        adapter.sendAsset({ token: 'rgb:USDT', recipient: 'rgb:USDT/blinded', ...params } as any),
+      ).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+    }
+    expect(sendBegin).not.toHaveBeenCalled()
+  })
+
   it('refuses a send to a bare recipient id: protocol 1.0 needs the invoice', async () => {
     const sendBegin = vi.fn()
     const adapter = connected({ sendBegin })

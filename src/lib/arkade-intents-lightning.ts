@@ -24,6 +24,7 @@ import {
   type ArkadeIntentsRecord,
 } from '../swap/arkade-intents-store'
 import { ErrorCode, ProtocolError } from '../types/base'
+import { ARKADE_LIGHTNING_FEE_BUDGET } from '../capabilities/index'
 
 /** Host settings for the Intents corridor. Pass `{}` to take every default. */
 export interface ArkadeIntentsConfig {
@@ -68,7 +69,6 @@ function corridorRoot(makerUrl: string): string {
   return url.toString().replace(/\/+$/, '')
 }
 
-const DEFAULT_MAX_FEE_BPS = 300
 const DEFAULT_RECONCILE_MS = 30_000
 const CARD_TTL_SECONDS = 300
 const SEND_ROUTE = 'arkade:BTC->lightning:BTC'
@@ -471,10 +471,15 @@ export class ArkadeIntentsLightning {
     return { raw, paymentHash: decoded.paymentHash, amountSats, expiresAt: decoded.expiresAtUnixSeconds }
   }
 
-  private feeCeiling(amountSats: number, maxFeeSats?: number): number {
-    if (maxFeeSats != null) return maxFeeSats
-    const bps = this.deps.config.maxFeeBps ?? DEFAULT_MAX_FEE_BPS
-    return Math.ceil((amountSats * bps) / 10_000)
+  feeCeiling(amountSats: number, maxFeeSats?: number): number {
+    if (!Number.isSafeInteger(amountSats) || amountSats < 0) throw new Error('Invalid Lightning amount')
+    const bps = this.deps.config.maxFeeBps ?? ARKADE_LIGHTNING_FEE_BUDGET.defaultMaxFeeBps
+    if (maxFeeSats == null && (!Number.isSafeInteger(bps) || bps < 0)) throw new Error('Invalid maxFeeBps')
+    const fee = maxFeeSats ?? Number((BigInt(amountSats) * BigInt(bps) + 9_999n) / 10_000n)
+    if (!Number.isSafeInteger(fee) || fee < 0 || !Number.isSafeInteger(amountSats + fee)) {
+      throw new Error('Invalid maxFeeSats')
+    }
+    return fee
   }
 
   /** The solver card's published Lightning limits (HTTP solvers only), cached. */

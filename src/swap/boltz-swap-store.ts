@@ -78,6 +78,8 @@ export interface BoltzChainSwapRecord {
   lockupBip21?: string
   /** Wallet address the claim pays out to. */
   destinationAddress: string
+  /** Wallet address on the source chain for refunds; absent only on legacy records. */
+  refundAddress?: string
   phase: BoltzChainSwapPhase
   /** Last raw maker status string, kept verbatim for diagnostics. */
   status?: string

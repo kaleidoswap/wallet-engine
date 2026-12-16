@@ -462,6 +462,10 @@ export class ArkadeAdapter implements IProtocolAdapter {
     );
   }
 
+  defaultLightningFeeSats(amountSats: number): number | undefined {
+    return this.intents?.feeCeiling(amountSats)
+  }
+
   async sendPayment(request: PaymentRequest): Promise<PaymentResult> {
     this.assertConnected();
 

@@ -272,7 +272,11 @@ transaction fee. Set it from the terms the user accepted, including a claim-fee
 allowance when enforcing a minimum net receipt. Creation rejects a lower maker
 amount before returning a funding address. Configure `chainData` or the destination
 chain's Esplora URL so creation can also verify timeout headroom against a trusted
-tip. `allowUnverifiedClaims` does not waive these creation checks.
+tip. It also requires a source-chain `refundAddress`, which is network-validated
+and retained for refund construction. `allowUnverifiedClaims` does not waive these
+creation checks. For an older record missing this field, pass a user-approved
+source-chain address to `refund(swapId, legacyRefundAddress)`. It is persisted
+before construction. A stored address always takes precedence.
 
 Spark BTC sends resolve encoded invoice amounts before policy evaluation and
 reject conflicting caller amounts. Token invoices must use the asset-payment

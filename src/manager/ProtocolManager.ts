@@ -45,7 +45,6 @@ import {
 } from '../policy'
 import { decodeBolt11Invoice, isBolt11 } from '../lib/bolt11'
 import { stripLightningScheme } from '../lib/lightning-uri'
-import { resolveSparkMaxFeeSats } from '../lib/spark-fee-budget'
 import { isBtcAssetId } from '../lib/asset-id'
 import type {
   LiquidPsetReview,
@@ -498,43 +497,77 @@ export class ProtocolManager {
       }
     }
     const asset = await this.resolveSendAssetTerms(adapter, request)
+    const authorization = this.resolveSendAuthorization(protocol, adapter, request)
     this.enforce('send', {
       protocol,
-      amountSat: this.resolveSendAuthorizedSat(adapter, request),
+      amountSat: authorization.amountSat,
       destination: request.invoice,
       ...asset,
     })
+    // Pin the adapter to the fee ceiling included in policy evaluation. This
+    // also keeps per-connection defaults from exceeding the authorised amount.
+    if (this.policy && authorization.maxFeeSats != null) {
+      request.maxFeeSats = authorization.maxFeeSats
+    }
     return adapter.sendPayment(request)
   }
 
   /**
-   * Satoshis the policy must authorise for a send: the principal plus, where
-   * the adapter debits a Lightning fee budget on top of it, that budget.
-   * Overflow fails closed (unknown amount) rather than wrapping.
+   * Resolve the amount and fee ceiling the policy must authorise for a send.
+   * Exact integer addition makes an overflowing total fail closed.
    */
-  private resolveSendAuthorizedSat(adapter: IProtocolAdapter, request: PaymentRequest): number | undefined {
+  private resolveSendAuthorization(
+    protocol: ProtocolType,
+    adapter: IProtocolAdapter,
+    request: PaymentRequest,
+  ): { amountSat?: number; maxFeeSats?: number } {
     const principal = this.resolveSendAmountSat(request)
-    if (principal == null) return undefined
-    let feeBudget: number
+    if (principal == null || !Number.isSafeInteger(principal) || principal < 0) return {}
+    let maxFeeSats: number | undefined
     try {
-      feeBudget = this.lightningFeeBudgetSat(adapter, request)
+      maxFeeSats = this.lightningFeeBudgetSat(protocol, adapter, request, principal)
     } catch {
-      return undefined
+      return {}
     }
-    const total = principal + feeBudget
-    return Number.isSafeInteger(total) ? total : undefined
+    const total = BigInt(principal) + BigInt(maxFeeSats ?? 0)
+    if (total > BigInt(Number.MAX_SAFE_INTEGER)) return {}
+    return {
+      amountSat: Number(total),
+      ...(maxFeeSats == null ? {} : { maxFeeSats }),
+    }
   }
 
   /**
-   * Fee the adapter may spend on top of a Lightning principal. Spark selects
-   * leaves for `principal + maxFeeSats` (caller value, legacy `maxFee` alias
-   * or the native default), so that budget is money the policy must cap too
-   * (finding 17). Other adapters bound their fee elsewhere or charge none.
+   * Fee an adapter may debit on top of a Lightning principal, as declared by
+   * its capability data. Caller ceilings take precedence over defaults.
    */
-  private lightningFeeBudgetSat(adapter: IProtocolAdapter, request: PaymentRequest): number {
-    if (adapter.protocolName !== 'SPARK') return 0
-    if (!isBolt11(stripLightningScheme(request.invoice))) return 0
-    return resolveSparkMaxFeeSats(request)
+  private lightningFeeBudgetSat(
+    protocol: ProtocolType,
+    adapter: IProtocolAdapter,
+    request: PaymentRequest,
+    principal: number,
+  ): number | undefined {
+    const budget = PROTOCOL_CAPABILITIES[protocol].lightningFeeBudget
+    if (!budget || !isBolt11(stripLightningScheme(request.invoice))) return undefined
+
+    const legacyMaxFee = (request as PaymentRequest & { maxFee?: unknown }).maxFee
+    const raw = request.maxFeeSats ??
+      (budget.kind === 'fixed' && budget.legacyMaxFeeAlias ? legacyMaxFee : undefined)
+    if (raw != null) {
+      if (typeof raw !== 'number' || !Number.isSafeInteger(raw) || raw < 0) {
+        throw new Error('Invalid Lightning fee budget')
+      }
+      return raw
+    }
+    if (budget.kind === 'fixed') return budget.defaultMaxFeeSats
+
+    const numerator = BigInt(principal) * BigInt(budget.defaultMaxFeeBps)
+    const fee = (numerator + 9_999n) / 10_000n
+    if (fee > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('Lightning fee budget overflow')
+    const configured = adapter.defaultLightningFeeSats?.(principal)
+    if (configured == null) return Number(fee)
+    if (!Number.isSafeInteger(configured) || configured < 0) throw new Error('Invalid Lightning fee budget')
+    return Math.min(Number(fee), configured)
   }
 
   /**

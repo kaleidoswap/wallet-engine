@@ -41,7 +41,7 @@ import {
 } from './boltz-swap-store'
 import type { ChainKind, ChainTransaction, IChainDataProvider } from '../ports'
 import { EsploraChainDataProvider } from '../lib/esplora-chain-data'
-import { scriptPubKeyFromAddress } from '../lib/address-script'
+import { isAddressForChainNetwork, scriptPubKeyFromAddress } from '../lib/address-script'
 import { log } from '../lib/log'
 
 /** The only layer pair this venue serves. */
@@ -196,6 +196,8 @@ export interface CreateChainSwapParams {
   minReceiveAmountSat: number
   /** Wallet address on the destination chain that the claim pays out to. */
   destinationAddress: string
+  /** Wallet address on the source chain that a refund pays out to. */
+  refundAddress: string
 }
 
 export class BoltzChainSwap {
@@ -351,6 +353,7 @@ export class BoltzChainSwap {
 
     const client = boltzSwapClientManager.getClient()
     const { network } = boltzSwapClientManager.getConfig()
+    this.assertRefundAddress(params.refundAddress, from, network)
     const master = this.masterKey()
 
     // Reserved before the create call: the preimage is derived from the index, so
@@ -414,6 +417,7 @@ export class BoltzChainSwap {
       lockupBip21:
         typeof response?.lockupDetails?.bip21 === 'string' ? response.lockupDetails.bip21 : undefined,
       destinationAddress: params.destinationAddress,
+      refundAddress: params.refundAddress,
       phase: 'created',
       createdAt: now,
       updatedAt: now,
@@ -519,7 +523,7 @@ export class BoltzChainSwap {
     const key = master.deriveSwapKey(BigInt(record.index))
     const preimage = master.derivePreimage(BigInt(record.index))
     const tx = await script.constructClaim(preimage.preimage, {
-      ...this.txParams(record, key.secretKey),
+      ...this.txParams(record, key.secretKey, record.destinationAddress),
       cooperative: false,
       ...(lockup
         ? { claimLockup: { chain: ASSET_CHAIN_KIND[record.to], hex: lockup.hex, txid: lockup.txid } }
@@ -547,12 +551,9 @@ export class BoltzChainSwap {
     return updated
   }
 
-  /**
-   * Refund our own lockup to `destinationAddress` after failure or expiry. Fails
-   * until the lockup timelock passes — that is the maker enforcing the timeout.
-   */
-  async refund(swapId: string): Promise<BoltzChainSwapRecord> {
-    const record = await this.require(swapId)
+  /** Refund our own lockup to its source-chain address after failure or expiry. */
+  async refund(swapId: string, legacyRefundAddress?: string): Promise<BoltzChainSwapRecord> {
+    let record = await this.require(swapId)
     if (record.phase === 'refunded') return record
     if (!record.lockupTxid) {
       throw new ProtocolError(
@@ -561,9 +562,15 @@ export class BoltzChainSwap {
         'NOT_FUNDED'
       )
     }
+    const { network } = boltzSwapClientManager.getConfig()
+    const refundAddress = this.assertRefundAddress(record.refundAddress ?? legacyRefundAddress, record.from, network)
+    if (record.refundAddress == null) {
+      record = { ...record, refundAddress, updatedAt: Date.now() }
+      await this.store.put(record)
+    }
     const script = this.buildScript(record, 'lockup')
     const key = this.masterKey().deriveSwapKey(BigInt(record.index))
-    const tx = await script.constructRefund(this.txParams(record, key.secretKey))
+    const tx = await script.constructRefund(this.txParams(record, key.secretKey, refundAddress))
     const refundTxid = requireString(
       await tx.broadcast(
         boltzSwapClientManager.getConfig().network,
@@ -835,9 +842,31 @@ export class BoltzChainSwap {
     return sdk.SwapScript.fromChain(chainKind, network, side, details, key.publicKey)
   }
 
-  private txParams(record: BoltzChainSwapRecord, keysSecretHex: string): Record<string, unknown> {
+  private assertRefundAddress(
+    address: string | undefined,
+    asset: BoltzChainAsset,
+    network: Parameters<typeof isAddressForChainNetwork>[2]
+  ): string {
+    if (!address) {
+      throw new ProtocolError('Chain swap requires a source-chain refund address', 'BTC', 'NO_ADDRESS')
+    }
+    if (!isAddressForChainNetwork(address, ASSET_CHAIN_KIND[asset], network)) {
+      throw new ProtocolError(
+        `Chain swap refund address is invalid for ${asset} on ${network}`,
+        'BTC',
+        'INVALID_ADDRESS'
+      )
+    }
+    return address
+  }
+
+  private txParams(
+    record: BoltzChainSwapRecord,
+    keysSecretHex: string,
+    outputAddress: string
+  ): Record<string, unknown> {
     return {
-      outputAddress: record.destinationAddress,
+      outputAddress,
       swapId: record.swapId,
       keysSecretHex,
       ...makerBaseUrlParam(
