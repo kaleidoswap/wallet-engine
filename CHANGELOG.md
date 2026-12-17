@@ -7,6 +7,13 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+## [1.0.0-beta.115] - 2026-12-17
+
+### Fixed
+
+- **Arkade Esplora 429 reconnect storm:** force lightweight HTTP stats polling (`forcePolling: true`, `pollingInterval: 60_000`) on `EsploraProvider` in `ArkadeClientManager` and `createArkadeSdkWallet` so public Esplora hosts (e.g. `mempool.arkade.sh`) do not rate-limit WebSocket handshakes with HTTP 429.
+- **RGB-L1 production logs:** route all warning/error logs in `RgbLibWasmAdapter` through the injected `log` proxy (`getLogger()` from `ports`) instead of `console.*`, so per-transfer refresh failures survive production builds.
+
 ## [1.0.0-beta.114] - 2026-12-15
 
 ### Changed
