@@ -14,6 +14,7 @@
 
 import { Address as BtcAddress, OutScript, NETWORK, TEST_NETWORK, Transaction as BtcTransaction } from '@scure/btc-signer'
 import { hex } from '@scure/base'
+import { log } from '../../lib/log'
 import { IProtocolAdapter, BaseProtocolConfig } from '../IProtocolAdapter'
 import type {
   IRgbHtlcOperations,
@@ -475,7 +476,7 @@ export class RgbLibWasmAdapter
         if (!Object.keys(evmChains).length || !isEvmChainError(e)) throw e
         // BFA mints wait for the chain; the rest of the wallet must not
         // the error can carry the RPC URL, which may hold an API key
-        console.warn('[RGB-L1] EVM chains unusable, going online without them:', Object.keys(evmChains).join(', '))
+        log.warn('[RGB-L1] EVM chains unusable, going online without them:', Object.keys(evmChains).join(', '))
         this.online = await goOnline({})
       }
     } catch (e) {
@@ -505,7 +506,7 @@ export class RgbLibWasmAdapter
       await this.syncWallet('FullScan')
       await this.flushState()
     } catch (e) {
-      console.error('[RGB-L1] BTC state recovery scan failed:', e)
+      log.error('[RGB-L1] BTC state recovery scan failed:', e)
     }
   }
 
@@ -584,7 +585,7 @@ export class RgbLibWasmAdapter
     // not a throw; unlogged, a receive that never settles leaves no trace (#108).
     for (const [idx, t] of refreshEntries(result)) {
       if (t?.failure != null) {
-        console.warn(`[RGB-L1] refresh could not advance transfer batch ${idx}:`, describeRgbLibError(t.failure))
+        log.warn(`[RGB-L1] refresh could not advance transfer batch ${idx}:`, describeRgbLibError(t.failure))
       }
     }
     // A listing sold while offline shows up here: its output leaves the balance.
@@ -592,13 +593,13 @@ export class RgbLibWasmAdapter
       try {
         await this.account.syncPresignedOffers(this.online)
       } catch (e) {
-        console.warn('[RGB-L1] instant offer sync failed:', describeRgbLibError(e))
+        log.warn('[RGB-L1] instant offer sync failed:', describeRgbLibError(e))
       }
       // A purchase held back until its history reached the safe height goes out here.
       try {
         await this.resumeInstantOfferPurchases()
       } catch (e) {
-        console.warn('[RGB-L1] could not resume purchases:', describeRgbLibError(e))
+        log.warn('[RGB-L1] could not resume purchases:', describeRgbLibError(e))
       }
     }
     // Flush or the settled-transfer promotion lives only in memory and is lost
@@ -1908,7 +1909,7 @@ export class RgbLibWasmAdapter
     try {
       for (const txid of await this.resumeInstantOfferPurchases()) await this.releasePurchaseCoins(txid)
     } catch (e) {
-      console.warn('[RGB-L1] could not release stale purchases:', describeRgbLibError(e))
+      log.warn('[RGB-L1] could not release stale purchases:', describeRgbLibError(e))
     }
   }
 
@@ -1958,7 +1959,7 @@ export class RgbLibWasmAdapter
         resumed = true
         if (String(res?.status) === 'Failed') await this.releasePurchaseCoins(txid)
       } catch (e) {
-        console.warn('[RGB-L1] could not resume a purchase waiting for the safe height:', describeRgbLibError(e))
+        log.warn('[RGB-L1] could not resume a purchase waiting for the safe height:', describeRgbLibError(e))
       }
     }
     if (resumed) await this.flushState()
@@ -1970,7 +1971,7 @@ export class RgbLibWasmAdapter
     try {
       await this.failRgbTransfers({ batchTransferIdx })
     } catch (e) {
-      console.warn('[RGB-L1] could not fail an abandoned purchase receive:', describeRgbLibError(e))
+      log.warn('[RGB-L1] could not fail an abandoned purchase receive:', describeRgbLibError(e))
     }
   }
 
@@ -2399,7 +2400,7 @@ export class RgbLibWasmAdapter
     try {
       await (this.account as { flush: () => Promise<void> }).flush()
     } catch (e) {
-      console.error('[RGB-L1] flush failed:', e)
+      log.error('[RGB-L1] flush failed:', e)
     }
   }
 

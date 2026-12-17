@@ -209,7 +209,13 @@ class ArkadeClientManager {
         // The SDK rejects `service` alongside any explicit provider; the
         // indexer is derived from the operator provider's URL.
         operatorProvider: new RestOperatorProvider(config.arkServerUrl),
-        onchainProvider: new EsploraProvider(config.esploraUrl),
+        // Force lightweight HTTP stats polling instead of WebSocket watches:
+        // public Esplora hosts (e.g. mempool.arkade.sh) rate-limit WS handshakes
+        // with HTTP 429 and trigger infinite reconnect + polling storms.
+        onchainProvider: new EsploraProvider(config.esploraUrl, {
+          forcePolling: true,
+          pollingInterval: settlementConfig.pollIntervalMs,
+        }),
         storage: {
           walletRepository: (this.platformProviders.createWalletRepository?.(dbName) ??
             new IndexedDBWalletRepository(
