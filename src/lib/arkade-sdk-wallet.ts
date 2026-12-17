@@ -25,7 +25,10 @@ export interface ArkadeWalletSdk extends ArkadeStorageSdk {
   SingleKey: { fromPrivateKey(key: Uint8Array): unknown }
   RestArkProvider: new (url?: string, opts?: { eventSource?: EventSourceFactory }) => unknown
   RestIndexerProvider?: new (url?: string, opts?: { eventSource?: EventSourceFactory }) => unknown
-  EsploraProvider?: new (url?: string) => unknown
+  EsploraProvider?: new (
+    url?: string,
+    opts?: { pollingInterval?: number; forcePolling?: boolean },
+  ) => unknown
   RestDelegatorProvider?: new (url: string) => unknown
 }
 
@@ -126,7 +129,12 @@ export async function createArkadeSdkWallet(
     config.indexerProvider = new sdk.RestIndexerProvider(options.indexerUrl, sse)
   }
   if (options.esploraUrl && sdk.EsploraProvider) {
-    config.onchainProvider = new sdk.EsploraProvider(options.esploraUrl)
+    // Force lightweight HTTP stats polling to avoid WS 429 reconnect storms on
+    // public Esplora hosts (e.g. mempool.arkade.sh).
+    config.onchainProvider = new sdk.EsploraProvider(options.esploraUrl, {
+      forcePolling: true,
+      pollingInterval: 60_000,
+    })
   }
 
   // On by default once configured; not delegating means funds expiring.
