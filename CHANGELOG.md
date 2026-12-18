@@ -7,6 +7,18 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+### Removed
+
+- **Breaking:** `KaleidoswapSwap` and the `@kaleidorg/wdk-protocol-swap-kaleidoswap`
+  peer. `RlnWdkAdapter` no longer quotes or executes maker swaps:
+  `supportsSwaps()` is `false` and the `makerUrl` / `maxQuoteSlippageBps`
+  options are gone. `RgbAdapter` keeps its swap path.
+
+### Changed
+
+- **Breaking:** the RLN WDK module is `@kaleidoswap/wdk-wallet-rln` 1.0.0-beta.6
+  (was `@kaleidorg/wdk-wallet-rln`). It targets RGB Lightning Node v0.11.
+
 ## [1.0.0-beta.115] - 2026-12-17
 
 ### Fixed

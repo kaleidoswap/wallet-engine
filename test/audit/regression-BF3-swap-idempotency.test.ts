@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { RgbAdapter } from '../../src/adapters/RgbAdapter'
-import { KaleidoswapSwap } from '../../src/swap/KaleidoswapSwap'
 import { kaleidoClientManager } from '../../src/lib/kaleido-client-manager'
 import { getPlatform, setPlatform } from '../../src/ports'
 import type { Quote } from '../../src/types/base'
@@ -53,66 +52,6 @@ afterEach(() => {
 })
 
 describe('B-F3: approved RFQs execute at most once', () => {
-  it('rejects an explicitly interleaved concurrent call while only one reaches the maker', async () => {
-    const entered = deferred()
-    const release = deferred()
-    let calls = 0
-    const swap = new KaleidoswapSwap({}, { baseUrl: 'https://maker', walletId: 'wallet-race' })
-    ;(swap as any).proto = {
-      swap: async () => {
-        calls += 1
-        entered.resolve()
-        await release.promise
-        return fill()
-      },
-    }
-
-    const first = swap.executeSwap(quote)
-    await entered.promise
-    try {
-      await expect(swap.executeSwap(quote)).rejects.toMatchObject({
-        code: 'SWAP_IN_FLIGHT',
-        details: { quoteId: quote.id },
-      })
-    } finally {
-      release.resolve()
-    }
-    await first
-    expect(calls).toBe(1)
-  })
-
-  it('rejects a sequential replay after the first execution completed', async () => {
-    let calls = 0
-    const swap = new KaleidoswapSwap({}, { baseUrl: 'https://maker', walletId: 'wallet-sequential' })
-    ;(swap as any).proto = { swap: async () => (calls += 1, fill()) }
-    await swap.executeSwap(quote)
-    await expect(swap.executeSwap(quote)).rejects.toMatchObject({
-      code: 'SWAP_ALREADY_EXECUTED',
-      details: { quoteId: quote.id },
-    })
-    expect(calls).toBe(1)
-  })
-
-  it('rejects a replay after reconstructing the wrapper with the same storage namespace', async () => {
-    const previousPlatform = getPlatform()
-    setPlatform(memoryPlatform())
-    let calls = 0
-    const first = new KaleidoswapSwap({}, { baseUrl: 'https://maker', walletId: 'wallet-restart' })
-    ;(first as any).proto = { swap: async () => (calls += 1, fill()) }
-    try {
-      await first.executeSwap(quote)
-      const restarted = new KaleidoswapSwap({}, { baseUrl: 'https://maker', walletId: 'wallet-restart' })
-      ;(restarted as any).proto = { swap: async () => (calls += 1, fill('payment-2')) }
-      await expect(restarted.executeSwap(quote)).rejects.toMatchObject({
-        code: 'SWAP_ALREADY_EXECUTED',
-        details: { quoteId: quote.id },
-      })
-      expect(calls).toBe(1)
-    } finally {
-      if (previousPlatform) setPlatform(previousPlatform)
-    }
-  })
-
   it('applies the same replay guard to the native init/execute maker path', async () => {
     let executeCalls = 0
     const client = {

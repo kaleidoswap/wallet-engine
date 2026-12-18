@@ -73,7 +73,7 @@ read it at runtime, don't hardcode it.
 |---|:---:|---|---|:---:|---|---|
 | **BTC**    | `stable` | on-chain | — | — | base on-chain only | (native) |
 | **SPARK**  | `beta` | Spark, LN, on-chain | Spark tokens | — | zero-fee; on-chain BTC received on the reusable static deposit address (unconfirmed deposits stay awaiting); sends to Bitcoin addresses via cooperative exit | `@tetherto/wdk-wallet-spark` |
-| **RGB-LN** | `beta` | RGB-L1, RGB-LN, BTC-L1, BTC-LN | RGB (USDT, XAUT) | ✅ | needs channel liquidity (LSPS1) | `@kaleidorg/wdk-wallet-rln` |
+| **RGB-LN** | `beta` | RGB-L1, RGB-LN, BTC-L1, BTC-LN | RGB (USDT, XAUT) | ✅ | needs channel liquidity (LSPS1) | `@kaleidoswap/wdk-wallet-rln` |
 | **RGB-L1** | `beta` | RGB-L1, BTC-L1 | RGB (USDT, XAUT) | — | on-chain only (no LN/channels), local rgb-lib | `@utexo/wdk-wallet-rgb` |
 | **LIQUID** | `beta` | Liquid, Liquid assets | USDt (lite "USD") | — | own L1, no LN | `@kaleidoswap/wdk-wallet-liquid` |
 | **ARKADE** | `beta` | Arkade, LN | Arkade assets | — | boarding addr, static receive | `@arkade-os/sdk` |
@@ -101,18 +101,17 @@ actually load that adapter's subpath.
 | You import… | Also install |
 |---|---|
 | `@kaleidoswap/wallet-engine/adapters/wdk` (Spark) | `@tetherto/wdk-wallet-spark` |
-| `…/adapters/wdk` (RGB/RLN) | `@kaleidorg/wdk-wallet-rln` |
+| `…/adapters/wdk` (RGB/RLN) | `@kaleidoswap/wdk-wallet-rln` |
 | `…/adapters/wdk/wasm-liquid` | `@kaleidoswap/wdk-wallet-liquid` |
 | `…/adapters/wdk/wasm-rgb` | `@utexo/rgb-lib-wasm` |
 | `…/adapters/wdk` (Arkade) | `@arkade-os/sdk` (+`kaleidoswap` and `@arkade-os/swap` for Lightning over Arkade Intents) |
-| `…/swap` | `@kaleidorg/wdk-protocol-swap-kaleidoswap` |
 | `…/swap` (`BoltzChainSwap`, Arkade intents) | `kaleidoswap` (see [versions](#kaleidoswap-versions)) |
 | `…/format` | `kaleido-sdk` |
 | legacy `…/adapters/spark` \| `/arkade` \| `/rgb` \| `/flashnet` | `@buildonspark/spark-sdk` \| `@arkade-os/sdk` \| `kaleido-sdk` \| `@flashnet/sdk` |
 
 ```bash
 # RGB/RLN + Liquid only, for example
-pnpm add @kaleidoswap/wallet-engine @kaleidorg/wdk-wallet-rln @kaleidoswap/wdk-wallet-liquid
+pnpm add @kaleidoswap/wallet-engine @kaleidoswap/wdk-wallet-rln @kaleidoswap/wdk-wallet-liquid
 ```
 
 > **Migration (≤ beta.53 → beta.54):** protocol SDKs moved from `dependencies`/

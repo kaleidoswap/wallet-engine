@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { RgbAdapter } from '../../src/adapters/RgbAdapter'
-import { KaleidoswapSwap } from '../../src/swap/KaleidoswapSwap'
 import { kaleidoClientManager } from '../../src/lib/kaleido-client-manager'
 import { verifySwapstring } from '../../src/lib/swap-money'
 import type { Quote } from '../../src/types/base'
@@ -92,61 +91,5 @@ describe('RgbAdapter.executeSwap binds the swapstring to the approval', () => {
     })
     expect(calls.whitelisted).toEqual([])
     expect(calls.executed).toBe(0)
-  })
-})
-
-describe('KaleidoswapSwap.executeSwap binds the swapstring to the approval', () => {
-  // Mirrors the swap module: init at the maker, whitelist via the account, execute.
-  function swapWith(swapstring: string) {
-    const calls = { whitelisted: [] as string[], executed: 0 }
-    const account = {
-      atomicTaker: async (s: string) => { calls.whitelisted.push(s) },
-      getTakerPubkey: async () => 'pub',
-    }
-    const swap = new KaleidoswapSwap(account, { baseUrl: 'https://maker', walletId: `w-${swapstring}` })
-    const guarded = (swap as any).guardedAccount()
-    ;(swap as any).proto = {
-      swap: async (opts: any) => {
-        await guarded.atomicTaker(swapstring)
-        await guarded.getTakerPubkey()
-        calls.executed += 1
-        return {
-          paymentHash: HASH,
-          swapstring,
-          accessToken: 'tok',
-          status: 'Waiting',
-          tokenInAmount: opts.tokenInAmount,
-          tokenOutAmount: opts.tokenOutAmount,
-        }
-      },
-    }
-    return { swap, calls }
-  }
-
-  it('whitelists and executes a matching swapstring', async () => {
-    const { swap, calls } = swapWith(GOOD)
-    await swap.executeSwap(approved('wdk-good'))
-    expect(calls.whitelisted).toEqual([GOOD])
-    expect(calls.executed).toBe(1)
-  })
-
-  it.each(HOSTILE.filter(([name]) => name !== 'different payment hash'))(
-    'never whitelists a %s',
-    async (_, swapstring) => {
-      const { swap, calls } = swapWith(swapstring)
-      await expect(swap.executeSwap(approved('wdk-bad'))).rejects.toMatchObject({
-        code: 'SWAPSTRING_MISMATCH',
-      })
-      expect(calls.whitelisted).toEqual([])
-      expect(calls.executed).toBe(0)
-    },
-  )
-
-  it('refuses a swapstring when no swap is executing', async () => {
-    const { swap, calls } = swapWith(GOOD)
-    await expect((swap as any).guardedAccount().atomicTaker(GOOD)).rejects.toMatchObject({
-      code: 'SWAPSTRING_MISMATCH',
-    })
-    expect(calls.whitelisted).toEqual([])
   })
 })

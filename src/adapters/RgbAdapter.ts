@@ -1268,7 +1268,7 @@ export class RgbAdapter implements IProtocolAdapter {
         quote: {
           id: swapId,
           fromAsset: swap?.from_asset ?? "",
-          // Same coercion as KaleidoswapSwap.getSwapStatus, `?? 0` and all: a
+          // `?? 0` on purpose: a
           // status lookup legitimately predates a fill, so an absent quantity is
           // 0 here rather than an error — but a present, corrupt one still fails.
           fromAmount: toSwapAmount(swap?.qty_from ?? 0, "qty_from"),

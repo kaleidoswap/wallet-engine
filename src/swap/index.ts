@@ -1,15 +1,9 @@
 /**
- * Swap venues — sub-path export `@kaleidoswap/wallet-engine/swap`. Both load their SDK
- * through the WDK module loader, so they stay out of the adapter-free main barrel.
+ * Swap venues — sub-path export `@kaleidoswap/wallet-engine/swap`, kept out of the
+ * adapter-free main barrel.
  *
- *  - `KaleidoswapSwap`  — RFQ rail (maker `/api/v1`, settled over RLN). Owns RGB.
  *  - `BoltzChainSwap`   — BTC <-> L-BTC chain swaps (maker `/v2`, Boltz protocol).
  */
-export {
-  KaleidoswapSwap,
-  type KaleidoswapSwapConfig,
-  type SwapQuoteRequest,
-} from './KaleidoswapSwap'
 
 export {
   KaleidoswapSwapStore,
