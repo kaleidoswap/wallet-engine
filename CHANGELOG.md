@@ -13,6 +13,11 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
   peer. `RlnWdkAdapter` no longer quotes or executes maker swaps:
   `supportsSwaps()` is `false` and the `makerUrl` / `maxQuoteSlippageBps`
   options are gone. `RgbAdapter` keeps its swap path.
+- **Breaking:** the Flashnet AMM client (`flashnetClientManager`, `isFlashnetError`),
+  the `@flashnet/sdk` type re-exports, the pool/swap simulation types and
+  `FLASHNET_API_URL`, together with the `@flashnet/sdk` peer. Flashnet deprecated
+  its AMM pools. `…/adapters/flashnet` now exports only the Orchestra client;
+  the USDB constants stay in the main barrel.
 
 ### Changed
 

@@ -107,7 +107,7 @@ actually load that adapter's subpath.
 | `…/adapters/wdk` (Arkade) | `@arkade-os/sdk` (+`kaleidoswap` and `@arkade-os/swap` for Lightning over Arkade Intents) |
 | `…/swap` (`BoltzChainSwap`, Arkade intents) | `kaleidoswap` (see [versions](#kaleidoswap-versions)) |
 | `…/format` | `kaleido-sdk` |
-| legacy `…/adapters/spark` \| `/arkade` \| `/rgb` \| `/flashnet` | `@buildonspark/spark-sdk` \| `@arkade-os/sdk` \| `kaleido-sdk` \| `@flashnet/sdk` |
+| legacy `…/adapters/spark` \| `/arkade` \| `/rgb` | `@buildonspark/spark-sdk` \| `@arkade-os/sdk` \| `kaleido-sdk` |
 
 ```bash
 # RGB/RLN + Liquid only, for example
