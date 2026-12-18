@@ -110,7 +110,7 @@ there. Check before sending sats — the fix may be an onboard, not a faucet.
 
 ### The Mutinynet indexer is ours
 
-Both the Arkade and RGB-L1 suites default to `https://esplora.signet.kaleidoswap.com`,
+Both the Arkade and RGB-L1 suites default to `https://esplora.mutinynet.kaleidoswap.com`,
 not the public `https://mutinynet.com/api`. The public one answers CI with a
 plain nginx **429**: our GitLab and GitHub runners share a box, so one egress IP
 carries everyone's requests. `@utexo/rgb-sdk` renders any `goOnline` failure as

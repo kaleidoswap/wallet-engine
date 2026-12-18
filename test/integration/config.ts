@@ -122,11 +122,11 @@ export const LIQUID = {
  * connection", so it reads as an outage rather than a rate limit. Same
  * reasoning as the Liquid waterfalls default above.
  *
- * `esplora.signet.kaleidoswap.com` is MutinyWallet/electrs with
+ * `esplora.mutinynet.kaleidoswap.com` is MutinyWallet/electrs with
  * `--signet-magic` — the same chain, tip for tip. Override per consumer with
  * `ARKADE_ESPLORA_URL` / `RGB_INDEXER_URL`.
  */
-const MUTINYNET_ESPLORA = env('MUTINYNET_ESPLORA_URL', 'https://esplora.signet.kaleidoswap.com')!
+const MUTINYNET_ESPLORA = env('MUTINYNET_ESPLORA_URL', 'https://esplora.mutinynet.kaleidoswap.com')!
 
 export const ARKADE = {
   /** Mutinynet is a custom signet — the adapter's network key is 'signet'. */

@@ -22,7 +22,7 @@ import { RgbLibWasmAdapter } from '../../src/adapters/wdk/RgbLibWasmAdapter'
 
 const env = (name: string, fallback: string) => process.env[name]?.trim() || fallback
 const NETWORK = env('COLLECTIBLE_NETWORK', 'mutinynet')
-const INDEXER = env('COLLECTIBLE_INDEXER_URL', 'https://esplora.signet.kaleidoswap.com')
+const INDEXER = env('COLLECTIBLE_INDEXER_URL', 'https://esplora.mutinynet.kaleidoswap.com')
 const PROXY = env('COLLECTIBLE_PROXY', 'rpcs://proxy-v1.kaleidoswap.com/json-rpc')
 const ENABLED = HAVE_WALLETS && process.env.RUN_COLLECTIBLE_TESTS === '1'
 
