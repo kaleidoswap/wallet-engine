@@ -41,15 +41,12 @@ importers:
       '@flashnet/sdk':
         specifier: ^0.5.7
         version: 0.5.10(@buildonspark/spark-sdk@0.15.0(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-events@2.9.2(bare-abort-controller@1.1.2))(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(react-native@0.81.5(@babel/core@7.29.7)(react@19.3.1))(react@19.3.1)(ws@8.21.3))(typescript@5.9.3)
-      '@kaleidorg/wdk-protocol-swap-kaleidoswap':
-        specifier: ^1.0.0-beta.3
-        version: 1.0.0-beta.3(@tetherto/wdk-wallet@1.0.0-beta.26(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(bare-tcp@2.5.4(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))))(typescript@5.9.3)
-      '@kaleidorg/wdk-wallet-rln':
-        specifier: ^1.0.0-beta.5
-        version: 1.0.0-beta.5(@tetherto/wdk-wallet@1.0.0-beta.26(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(bare-tcp@2.5.4(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))))(typescript@5.9.3)
       '@kaleidoswap/wdk-wallet-liquid':
         specifier: 1.0.0-beta.12
         version: 1.0.0-beta.12(@tetherto/wdk-wallet@1.0.0-beta.26(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(bare-tcp@2.5.4(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))))
+      '@kaleidoswap/wdk-wallet-rln':
+        specifier: ^1.0.0-beta.6
+        version: 1.0.0-beta.6(@tetherto/wdk-wallet@1.0.0-beta.26(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(bare-tcp@2.5.4(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))))(typescript@5.9.3)
       '@secondts/bark':
         specifier: ^0.27.0
         version: 0.27.0
@@ -611,18 +608,12 @@ packages:
   '@js-sdsl/ordered-map@4.4.2':
     resolution: {integrity: sha512-iUKgm52T8HOE/makSxjqoWhe95ZJA1/G1sYsGev2JDKUSS14KAgg1LHb+Ba+IPow0xflbnSkOsZcO08C7w1gYw==}
 
-  '@kaleidorg/wdk-protocol-swap-kaleidoswap@1.0.0-beta.3':
-    resolution: {integrity: sha512-bSFvV/i5obI2yzQS3sgb6dxLhPL8dURGzG6VCrCHSGm5F23CH0o+kjQaheD5+QPpCF74guP5LhRzvkO1+QqR2Q==}
-    peerDependencies:
-      '@tetherto/wdk-wallet': ^1.0.0-beta.6
-
-  '@kaleidorg/wdk-wallet-rln@1.0.0-beta.5':
-    resolution: {integrity: sha512-5u9AzKpMHRMtp0EoHammRA6LUJ0MfHIdbSMqhRtqWF4o8+31sykCNvlUJk7tP40bm04g2FQ9wOiVKUOdrpYdBA==}
-    peerDependencies:
-      '@tetherto/wdk-wallet': ^1.0.0-beta.6
-
   '@kaleidoswap/rgb-lib-wasm@1.0.0-ks.16':
     resolution: {integrity: sha512-LLiadlR7MMsoBCbw5sOiqUz4fNiJafW7G1S/bRrsz2OZnp6BZ+eekmEkz0HcaMAZBU7lEN6uvp7mhBZvsdLLHg==}
+
+  '@kaleidoswap/rln-sdk@0.2.0':
+    resolution: {integrity: sha512-SYvQQlxa26MDGU26e2HBErC7sReg1ODCDdkYir40dCPFv/i5byNLcJkd+efIrOUGJ8M+G25yxHh/oRDqhBgsdw==}
+    engines: {node: '>=18.0.0'}
 
   '@kaleidoswap/wdk-wallet-liquid@1.0.0-beta.12':
     resolution: {integrity: sha512-zqwfMhOcloWdnXRPCvMG+iEI4XGsQ1RJE3j+GhDqd1g9LJnBnLW/arAVLaAeuPWFrBAAAJZTw2UlqVrbE8WooQ==}
@@ -635,6 +626,11 @@ packages:
         optional: true
       lwk_wasm:
         optional: true
+
+  '@kaleidoswap/wdk-wallet-rln@1.0.0-beta.6':
+    resolution: {integrity: sha512-C/3teStJFAtSoRCH9h4OA/PHFzDgUwwRHhP0WB9ghgMyzw+lVy8luwc+rfqF/mkZNl16X6m+ZKvHI90YZhXzRA==}
+    peerDependencies:
+      '@tetherto/wdk-wallet': ^1.0.0-beta.6
 
   '@lightsparkdev/core@1.5.2':
     resolution: {integrity: sha512-7EiV/Ld+IqAQJYvSLN2gS6E/UrcCCQ/H4voUz+nAPUDSk8U1P06afTKALh1FeizAXIzqxt1jFQWmQlXPSXmxIA==}
@@ -3339,26 +3335,26 @@ snapshots:
 
   '@js-sdsl/ordered-map@4.4.2': {}
 
-  '@kaleidorg/wdk-protocol-swap-kaleidoswap@1.0.0-beta.3(@tetherto/wdk-wallet@1.0.0-beta.26(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(bare-tcp@2.5.4(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))))(typescript@5.9.3)':
-    dependencies:
-      '@tetherto/wdk-wallet': 1.0.0-beta.26(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(bare-tcp@2.5.4(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)))
-      kaleido-sdk: 0.1.23(typescript@5.9.3)
-    transitivePeerDependencies:
-      - typescript
-
-  '@kaleidorg/wdk-wallet-rln@1.0.0-beta.5(@tetherto/wdk-wallet@1.0.0-beta.26(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(bare-tcp@2.5.4(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))))(typescript@5.9.3)':
-    dependencies:
-      '@tetherto/wdk-wallet': 1.0.0-beta.26(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(bare-tcp@2.5.4(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)))
-      kaleido-sdk: 0.1.23(typescript@5.9.3)
-    transitivePeerDependencies:
-      - typescript
-
   '@kaleidoswap/rgb-lib-wasm@1.0.0-ks.16': {}
+
+  '@kaleidoswap/rln-sdk@0.2.0(typescript@5.9.3)':
+    dependencies:
+      nostr-tools: 2.25.0(typescript@5.9.3)
+      openapi-fetch: 0.15.2
+    transitivePeerDependencies:
+      - typescript
 
   '@kaleidoswap/wdk-wallet-liquid@1.0.0-beta.12(@tetherto/wdk-wallet@1.0.0-beta.26(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(bare-tcp@2.5.4(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))))':
     dependencies:
       '@tetherto/wdk-wallet': 1.0.0-beta.26(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(bare-tcp@2.5.4(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)))
       lwk_node: 0.19.0
+
+  '@kaleidoswap/wdk-wallet-rln@1.0.0-beta.6(@tetherto/wdk-wallet@1.0.0-beta.26(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(bare-tcp@2.5.4(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))))(typescript@5.9.3)':
+    dependencies:
+      '@kaleidoswap/rln-sdk': 0.2.0(typescript@5.9.3)
+      '@tetherto/wdk-wallet': 1.0.0-beta.26(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(bare-tcp@2.5.4(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)))
+    transitivePeerDependencies:
+      - typescript
 
   '@lightsparkdev/core@1.5.2':
     dependencies:
