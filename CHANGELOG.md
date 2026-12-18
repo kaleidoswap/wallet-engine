@@ -7,6 +7,8 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+## [1.0.0-beta.116] - 2026-12-18
+
 ### Added
 
 - RGB on-chain: the `allowBfaOnMainnet` connect option holds, receives and
