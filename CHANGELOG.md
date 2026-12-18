@@ -23,6 +23,9 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 - **Breaking:** the RLN WDK module is `@kaleidoswap/wdk-wallet-rln` 1.0.0-beta.6
   (was `@kaleidorg/wdk-wallet-rln`). It targets RGB Lightning Node v0.11.
+- The engine builds with TypeScript 7.1 (the native compiler). Emitted
+  JavaScript is unchanged; declaration files differ only in quote style and
+  member order.
 
 ## [1.0.0-beta.115] - 2026-12-17
 
