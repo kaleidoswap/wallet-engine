@@ -7,6 +7,10 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+### Changed
+
+- Accept both 0.18.x and 0.19.x of the optional `kaleidoswap` SDK. The development dependency stays on 0.18.x.
+
 ## [1.0.0-beta.115] - 2026-12-17
 
 ### Fixed
