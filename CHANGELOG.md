@@ -7,6 +7,12 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+### Added
+
+- RGB on-chain: the `allowBfaOnMainnet` connect option holds, receives and
+  sends BFA assets on mainnet, with the `evmChains` it needs, through
+  rgb-lib-wasm's `allowRecklessSchemas`. IFA stays off mainnet. Off by default.
+
 ### Removed
 
 - **Breaking:** `KaleidoswapSwap` and the `@kaleidorg/wdk-protocol-swap-kaleidoswap`

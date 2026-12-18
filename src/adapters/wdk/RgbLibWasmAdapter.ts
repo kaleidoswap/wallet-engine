@@ -108,10 +108,15 @@ export interface RgbLibWasmAdapterConfig extends BaseProtocolConfig {
   /**
    * EVM chains of the bridges of BFA assets, by EIP-155 chain ID. A received
    * BFA mint stays pending until its lock is checked on its chain. Ignored on
-   * mainnet, where rgb-lib refuses the BFA schema. An unreachable endpoint does
+   * mainnet unless `allowBfaOnMainnet` is set. An unreachable endpoint does
    * not keep the wallet offline: it goes online without EVM chains.
    */
   evmChains?: Record<string, RgbEvmChain>
+  /**
+   * Hold, receive and send BFA assets on mainnet, through rgb-lib's
+   * `allowRecklessSchemas`. IFA stays off mainnet. Defaults to false.
+   */
+  allowBfaOnMainnet?: boolean
 }
 
 /** An EVM chain rgb-lib checks BFA mint locks on. */
@@ -392,6 +397,7 @@ export class RgbLibWasmAdapter
     this.transportEndpoints = cfg.transportEndpoints ?? []
     const rgbNetwork = toRgbNetwork(this.network)
     this.rgbNetwork = rgbNetwork
+    const mainnetBfa = rgbNetwork === 'Mainnet' && cfg.allowBfaOnMainnet === true
 
     // The host injects an already-wasm-initialized module; the inline import is
     // the Node/Vite fallback. `init()` is rgb-lib's panic/log hook (idempotent).
@@ -413,11 +419,12 @@ export class RgbLibWasmAdapter
       bitcoinNetwork: rgbNetwork,
       databaseType: 'Sqlite', // the enum value the wasm build accepts; IndexedDB is the actual backing
       maxAllocationsPerUtxo: cfg.maxAllocationsPerUtxo ?? 5,
-      allowRecklessSchemas: false,
-      // rgb-lib rejects the IFA and BFA schemas on mainnet (CannotUseSchemaOnMainnet),
-      // which makes Wallet.create throw; builds without UDA/CFA reject those names.
+      allowRecklessSchemas: mainnetBfa,
+      // rgb-lib rejects the IFA and BFA schemas on mainnet (CannotUseSchemaOnMainnet)
+      // unless allowRecklessSchemas is set, which makes Wallet.create throw; builds
+      // without UDA/CFA reject those names.
       supportedSchemas: [
-        ...(rgbNetwork === 'Mainnet' ? ['Nia'] : ['Nia', 'Ifa', 'Bfa']),
+        ...(rgbNetwork !== 'Mainnet' ? ['Nia', 'Ifa', 'Bfa'] : mainnetBfa ? ['Nia', 'Bfa'] : ['Nia']),
         ...(typeof mod.Wallet?.prototype?.issueAssetUda === 'function' ? ['Uda', 'Cfa'] : []),
       ],
     }
@@ -468,7 +475,7 @@ export class RgbLibWasmAdapter
         // rgb-lib-wasm takes the chains as a Map keyed by chain ID
         evmChains: new Map(Object.entries(evmChains).map(([chainId, chain]) => [Number(chainId), chain])),
       })
-    const evmChains = rgbNetwork === 'Mainnet' ? {} : toRgbLibEvmChains(cfg.evmChains)
+    const evmChains = rgbNetwork === 'Mainnet' && !mainnetBfa ? {} : toRgbLibEvmChains(cfg.evmChains)
     try {
       try {
         this.online = await goOnline(evmChains)
