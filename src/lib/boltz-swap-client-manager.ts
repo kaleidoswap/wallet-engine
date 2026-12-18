@@ -4,7 +4,7 @@
  * Singleton owning the `kaleidoswap` wasm module and one swap client
  * (`SwapClient` from 0.9.0, `BoltzClient` before) pointed at a KaleidoSwap maker
  * (`/v2`). This is the cross-chain rail — BTC <->
- * L-BTC — distinct from the RFQ rail in `swap/KaleidoswapSwap`.
+ * L-BTC — distinct from the RGB RFQ rail.
  *
  * Init is non-blocking (the wasm blob is ~5MB): callers use `getClient()` and fall
  * back when `isInitialized()` is false. Lifecycle: `initialize(config)` on unlock,

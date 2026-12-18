@@ -7,6 +7,23 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+### Removed
+
+- **Breaking:** `KaleidoswapSwap` and the `@kaleidorg/wdk-protocol-swap-kaleidoswap`
+  peer. `RlnWdkAdapter` no longer quotes or executes maker swaps:
+  `supportsSwaps()` is `false` and the `makerUrl` / `maxQuoteSlippageBps`
+  options are gone. `RgbAdapter` keeps its swap path.
+- **Breaking:** the Flashnet AMM client (`flashnetClientManager`, `isFlashnetError`),
+  the `@flashnet/sdk` type re-exports, the pool/swap simulation types and
+  `FLASHNET_API_URL`, together with the `@flashnet/sdk` peer. Flashnet deprecated
+  its AMM pools. `…/adapters/flashnet` now exports only the Orchestra client;
+  the USDB constants stay in the main barrel.
+
+### Changed
+
+- **Breaking:** the RLN WDK module is `@kaleidoswap/wdk-wallet-rln` 1.0.0-beta.6
+  (was `@kaleidorg/wdk-wallet-rln`). It targets RGB Lightning Node v0.11.
+
 ## [1.0.0-beta.115] - 2026-12-17
 
 ### Fixed

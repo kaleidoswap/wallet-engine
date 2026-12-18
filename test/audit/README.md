@@ -17,7 +17,7 @@ and cannot drift from them: `check:audit-index` runs in CI.
 closed. Not necessarily the commit that changed `src/` — some findings were
 fixed first and pinned afterwards.
 
-## Regressions (41)
+## Regressions (39)
 
 A specific finding, and the test that keeps it fixed.
 
@@ -35,7 +35,6 @@ A specific finding, and the test that keeps it fixed.
 | `BF5` | a BOLT12 offer is never certified as directly payable | [`regression-BF5-bolt12-not-direct.test.ts`](./regression-BF5-bolt12-not-direct.test.ts) | `5fdb2f8` |
 | `BF8` | Orchestra retries carry a stable idempotency key | [`regression-BF8-orchestra-idempotency.test.ts`](./regression-BF8-orchestra-idempotency.test.ts) | `5a4850d` |
 | `BF9` | Orchestra null order is explicit | [`regression-BF9-orchestra-null-order.test.ts`](./regression-BF9-orchestra-null-order.test.ts) | `14b720e` |
-| `BF10` | token outbox | [`regression-BF10-flashnet-backfill.test.ts`](./regression-BF10-flashnet-backfill.test.ts) | `18cd4cb` |
 | `CF2` | 45) states the policy in its own doc comment: "colored sats are accounted for under each RGB asset's own balance. | [`regression-CF2-btc-balance.test.ts`](./regression-CF2-btc-balance.test.ts) | `f35b3c4` |
 | `CF4` | pending is the unsettled portion owned inside total | [`regression-CF4-btc-pending-outgoing.test.ts`](./regression-CF4-btc-pending-outgoing.test.ts) | `21a44e9` |
 | `EF2` | `RgbAdapter.getAssetBalance()` called `convertSdkBalance(balanceData)` with no precision argument, so the default `precision = 8` (rgb-converters.ts:54, the BTC convention) was applied to EVERY RGB asset. | [`regression-EF2-asset-precision.test.ts`](./regression-EF2-asset-precision.test.ts) | `41bc6bf` |
@@ -57,7 +56,6 @@ A specific finding, and the test that keeps it fixed.
 | `GF15` | Arkade decodeInvoice fails closed | [`regression-GF15-arkade-decode.test.ts`](./regression-GF15-arkade-decode.test.ts) | `985b035` |
 | `N3` | `ArkadeClientManager`'s incoming-funds listener guard is set only AFTER the async subscribe resolves, so the guard does not guard. | [`regression-N3-listener-accumulation.test.ts`](./regression-N3-listener-accumulation.test.ts) | `7be0563` |
 | `N4` | `SparkClientManager.getReadonlyClient()` has no teardown/identity guard, so the A2 resurrection shape survives in the same file that was fixed for it. | [`regression-N4-readonly-client-teardown.test.ts`](./regression-N4-readonly-client-teardown.test.ts) | `86baf88` |
-| `N6` | flight | [`regression-N6-swap-single-flight.test.ts`](./regression-N6-swap-single-flight.test.ts) | `05adf00` |
 | `O1` | URIs must validate their address like bare destinations do | [`regression-O1-bip21-validation.test.ts`](./regression-O1-bip21-validation.test.ts) | `3b9dc34` |
 | `O2` | chosen Lightning invoice, while the same invoice pasted bare was correctly denied. | [`regression-O2-policy-rails.test.ts`](./regression-O2-policy-rails.test.ts) | `3c1ffc2` |
 | `O3` | BIP21/BIP321 define `amount` as a decimal BTC value, but the parser coerced it with a bare `Number()`, which also accepts hex, exponent and whitespace forms. | [`regression-O3-uri-amount.test.ts`](./regression-O3-uri-amount.test.ts) | `b81e242` |
@@ -65,7 +63,7 @@ A specific finding, and the test that keeps it fixed.
 | `O5` | route rail reflects the payable value | [`regression-O5-unified-route-rail.test.ts`](./regression-O5-unified-route-rail.test.ts) | `0e3f648` |
 | `O6` | flight fetch | [`regression-O6-balance-cache.test.ts`](./regression-O6-balance-cache.test.ts) | `aac6ac6` |
 
-## Probes (7)
+## Probes (5)
 
 Exploratory checks written while auditing a task area. These share a task letter
 rather than naming one finding, and several deliberately assert that a suspected
@@ -76,10 +74,8 @@ defect is *absent*.
 | `A` | ArkadeClientManager teardown race | [`probe-A-arkade-and-nsec.test.ts`](./probe-A-arkade-and-nsec.test.ts) |
 | `A` | ProtocolManager.disconnectAll() used to resolve successfully after its 2s bounded timeout even when an adapter's teardown never ran, leaving a live, still-connected (still signing-capable) adapter reachable through getAdapter() — which is unrestricted when no policy is configured (the default). | [`probe-A-protocol-manager-stalled-teardown.test.ts`](./probe-A-protocol-manager-stalled-teardown.test.ts) |
 | `A` | 185) is documented as the metadata source "for display in the confirmation popup" and its doc comment promises "estimated value transferred", but it returns only input/output COUNTS — a host using it cannot show amount or destination for a drain PSBT. | [`probe-A-psbt-meta.test.ts`](./probe-A-psbt-meta.test.ts) |
-| `A` | FlashnetClientManager.initialize() reuses an in-flight initPromise with no wallet-identity check, so a wallet switch (initialize(B) while initialize(A) is pending) is silently dropped and the Flashnet client stays bound to wallet A's SparkWallet (and its keys). | [`probe-A-swaps-flashnet-identity.test.ts`](./probe-A-swaps-flashnet-identity.test.ts) |
 | `A` | signature strings must have one canonical length. | [`probe-A-zbase32-malleability.test.ts`](./probe-A-zbase32-malleability.test.ts) |
 | `N` | the Arkade snapshot cache does NOT have the O6 defect that was fixed in the Spark balance cache (aac6ac6). | [`probe-N-arkade-snapshot-cache.test.ts`](./probe-N-arkade-snapshot-cache.test.ts) |
-| `N` | two swaps racing on one route / one quote. | [`probe-N-concurrent-swaps.test.ts`](./probe-N-concurrent-swaps.test.ts) |
 
 ## Supporting tests (30)
 

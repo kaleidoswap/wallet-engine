@@ -129,7 +129,7 @@ export const PROTOCOL_CAPABILITIES: Record<ProtocolType, ProtocolCapabilities> =
     boarding: false,
     invoiceExpiry: true,
     needsChannelLiquidity: true, // RGB-LN needs channels / LSPS1
-    wdkModule: '@kaleidorg/wdk-wallet-rln',
+    wdkModule: '@kaleidoswap/wdk-wallet-rln',
     maturity: 'beta',
   },
   RGB_L1: {

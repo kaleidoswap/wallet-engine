@@ -1,16 +1,11 @@
 /*
  * Regression test for audit finding E-F4 (REPORT.md §2.2, REPORT-2.md §4.2).
  *
- * `RgbAdapter.getSwapQuote` had none of the fail-closed money coercion
- * `KaleidoswapSwap` applies to the SAME maker API. The two paths consume the
- * same responses; one rejected a negative `final_fee`, a >2^53 amount and a
- * missing `price`/`expires_at`, and the other took every field raw off the wire
- * and fed it to `executeSwap`. SECURITY.md's "guarded at SDK boundaries" claim
- * was true of exactly one of them.
+ * `RgbAdapter.getSwapQuote` took maker money fields raw off the wire and fed
+ * them to `executeSwap`, without rejecting a negative `final_fee`, a >2^53
+ * amount or a missing `price`/`expires_at`.
  *
- * The coercion is now one shared function, `src/lib/swap-money.ts`
- * `toSwapAmount`, extracted from `KaleidoswapSwap` and imported by both — so
- * they cannot drift apart again.
+ * The coercion is the shared `src/lib/swap-money.ts` `toSwapAmount`.
  *
  * B-F1 subsequently added request validation at the same shared boundary.
  */
@@ -95,8 +90,7 @@ describe('E-F4: RgbAdapter.getSwapQuote applies the maker money coercion', () =>
     ).rejects.toThrow(/quote\.fromAmount/)
   })
 
-  it('is the same function the WDK path uses, not a copy', async () => {
-    // The two paths drifting apart IS the finding. One module, both importers.
+  it('toSwapAmount fails closed', async () => {
     expect(() => toSwapAmount(-1, 'x')).toThrow(/negative/i)
     expect(() => toSwapAmount(Number.MAX_SAFE_INTEGER + 2, 'x')).toThrow(/safe integer/i)
     expect(() => toSwapAmount(undefined, 'x')).toThrow(/not a finite number/i)

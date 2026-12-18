@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { RgbAdapter } from '../../src/adapters/RgbAdapter'
-import { KaleidoswapSwap } from '../../src/swap/KaleidoswapSwap'
 import { kaleidoClientManager } from '../../src/lib/kaleido-client-manager'
 import { getPlatform, setPlatform } from '../../src/ports'
 import type { Quote } from '../../src/types/base'
@@ -104,36 +103,4 @@ describe('B-F4: durable pre-execution swap recovery', () => {
     }
   })
 
-  it('reuses a WDK result token from storage after reconstructing the wrapper', async () => {
-    const previousPlatform = getPlatform()
-    const { context } = platformStorage()
-    setPlatform(context)
-    let statusToken = ''
-    const first = new KaleidoswapSwap({}, { baseUrl: 'https://maker', walletId: 'wallet-public-id' })
-    ;(first as any).proto = {
-      swap: async () => ({
-        paymentHash: 'wdk-payment',
-        accessToken: 'wdk-bearer',
-        status: 'Waiting',
-        tokenInAmount: quote.fromAmount,
-        tokenOutAmount: quote.toAmount,
-      }),
-    }
-    try {
-      await first.executeSwap(quote)
-      const otherWallet = new KaleidoswapSwap({}, { baseUrl: 'https://maker', walletId: 'different-wallet' })
-      expect(await otherWallet.listIncompleteSwaps()).toEqual([])
-      const restarted = new KaleidoswapSwap({}, { baseUrl: 'https://maker', walletId: 'wallet-public-id' })
-      ;(restarted as any).proto = {
-        getOrderStatus: async (_hash: string, token: string) => {
-          statusToken = token
-          return { payment_hash: 'wdk-payment', status: 'Pending', qty_from: 100_000, qty_to: 5_000 }
-        },
-      }
-      await restarted.resumeSwap(quote.id)
-      expect(statusToken).toBe('wdk-bearer')
-    } finally {
-      if (previousPlatform) setPlatform(previousPlatform)
-    }
-  })
 })

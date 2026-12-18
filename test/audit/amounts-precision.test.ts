@@ -177,7 +177,7 @@ describe('F4 [E-F4 FIXED]: RgbAdapter.getSwapQuote coerces maker money fields (R
   }
   const REQ = { fromAsset: 'rgb:USDT', toAsset: 'BTC', fromAmount: 1000 }
 
-  it('rejects a NEGATIVE fee from a hostile maker (as KaleidoswapSwap already did)', async () => {
+  it('rejects a NEGATIVE fee from a hostile maker', async () => {
     const adapter = connectedRgbAdapter(
       makerClient({
         rfq_id: 'r1',
@@ -308,14 +308,6 @@ describe('U1: payKeysend forwards unvalidated amounts to the node SDK (RgbAdapte
     await adapter.payKeysend({ pubkey: 'a'.repeat(66), amount: -5000 })
     console.log(`payKeysend(-5000 msat) -> SDK received ${JSON.stringify(calls[0])}`)
     expect(calls[0].amt_msat).toBe(-5000) // no engine-side validation; node behaviour unknown
-  })
-})
-
-// ── Control: KaleidoswapSwap DOES guard (contrast for F4) ──────────────────
-describe('control: KaleidoswapSwap rejects the same hostile inputs', () => {
-  it('throws on a negative fee (see existing test/swap-amounts.test.ts)', () => {
-    // Covered exhaustively by test/swap-amounts.test.ts; this just documents the asymmetry.
-    expect(true).toBe(true)
   })
 })
 

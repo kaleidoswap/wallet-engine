@@ -1,35 +1,4 @@
-/**
- * Flashnet Protocol Types
- * Ported from rate-extension/src/protocols/types/flashnet.ts
- *
- * Type-only re-exports of the @flashnet/sdk types we lean on, so call sites have one
- * import surface and the SDK-free root barrel stays runtime-clean.
- */
-export type { FlashnetClient, WalletBalance, TokenBalance } from '@flashnet/sdk'
-export type {
-  // AMM swaps
-  SimulateSwapRequest,
-  SimulateSwapResponse,
-  SwapResponse,
-  // Multi-hop / route swaps
-  SimulateRouteSwapRequest,
-  SimulateRouteSwapResponse,
-  ExecuteRouteSwapResponse,
-  // Pools
-  ListPoolsQuery,
-  ListPoolsResponse,
-  PoolDetailsResponse,
-  PoolLiquidityResponse,
-  // Swap history
-  ListPoolSwapsQuery,
-  ListPoolSwapsResponse,
-  ListUserSwapsQuery,
-  ListUserSwapsResponse,
-  // Errors
-  FlashnetErrorCode,
-  FlashnetErrorResponseBody,
-} from '@flashnet/sdk'
-
+/** Flashnet constants and helpers for USDB on Spark and the Orchestra bridge. */
 export type FlashnetNetwork = 'mainnet' | 'regtest'
 
 // Mainnet and regtest share one canonical USDB token address.
@@ -48,11 +17,6 @@ export const BTC_ASSET_PUBKEY =
 
 export const USDB_DECIMALS = 6
 export const BTC_DECIMALS = 8
-
-export const FLASHNET_API_URL: Record<'mainnet' | 'regtest', string> = {
-  mainnet: 'https://api.flashnet.xyz',
-  regtest: 'https://api.amm.makebitcoingreatagain.dev',
-}
 
 export const FLASHNET_REWARDS_API_URL = 'https://rewards.flashnet.xyz'
 export const FLASHNET_USDB_REWARDS_DOC_URL = 'https://docs.flashnet.xyz/usdb/rewards'
@@ -97,25 +61,4 @@ export function getUsdbRewardRate(usdbBalance: number): number {
     if (usdbBalance >= tier.minBalance) rate = tier.rate
   }
   return rate
-}
-
-export interface FlashnetSwapSimulation {
-  amountOut: bigint
-  executionPrice: number
-  priceImpactPct: number
-}
-
-export interface FlashnetSwapResult {
-  amountOut: bigint
-  amountIn: bigint
-  outboundTransferId: string
-}
-
-export interface FlashnetPool {
-  lpPublicKey: string
-  assetAAddress: string
-  assetBAddress: string
-  reserveA: bigint
-  reserveB: bigint
-  tvl?: number
 }

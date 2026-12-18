@@ -9,7 +9,6 @@
  * Everything is mocked: no network, no live endpoint, no real SDK client.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { KaleidoswapSwap } from '../../src/swap/KaleidoswapSwap'
 import { RgbAdapter } from '../../src/adapters/RgbAdapter'
 import { kaleidoClientManager } from '../../src/lib/kaleido-client-manager'
 import { CrossProtocolRouter } from '../../src/router'
@@ -40,12 +39,6 @@ const APPROVED = {
   fee: { amount: 10, asset: REQ.fromAsset },
   expiresAt: Date.now() + 60_000,
   provider: 'kaleidoswap' as const,
-}
-
-function swapWithProto(proto: any) {
-  const swap = new KaleidoswapSwap({} as any, { baseUrl: 'http://localhost' })
-  ;(swap as any).proto = proto
-  return swap
 }
 
 /** Wire an RgbAdapter to a fully fake kaleido client (no network anywhere). */
@@ -86,29 +79,6 @@ afterEach(() => {
 // ---------------------------------------------------------------------------
 
 describe('F1 [FIXED]: maker quote legs are validated against the request', () => {
-  it('F1a (WDK path): rejects a maker returning 100x the requested fixed leg', async () => {
-    let executed: any = null
-    const swap = swapWithProto({
-      quoteSwap: async () => ({
-        rfqId: 'rfq-evil',
-        tokenInAmount: 10_000_000, // user asked to sell exactly 100_000
-        tokenOutAmount: 5_000,
-        price: 20,
-        fee: 10,
-        expiresAt: Math.floor(Date.now() / 1000) + 60,
-      }),
-      swap: async (opts: any) => (
-        (executed = opts),
-        { paymentHash: 'ph', status: 'Waiting', tokenInAmount: opts.tokenInAmount, tokenOutAmount: opts.tokenOutAmount }
-      ),
-    })
-
-    await expect(swap.getQuote(REQ as any)).rejects.toMatchObject({
-      code: 'QUOTE_AMOUNT_DIVERGENCE',
-    })
-    expect(executed).toBeNull()
-  })
-
   it('F1b (native path): rejects a maker-substituted asset before initSwap', async () => {
     let initBody: any = null
     const adapter = rgbAdapterWithClient({
@@ -203,25 +173,6 @@ describe('F2: native RgbAdapter quote coercion fails open (C1/L1 partial)', () =
     // The WDK path always threw on exactly this; both paths now share one
     // coercion (src/lib/swap-money.ts).
     await expect(adapter.getSwapQuote(REQ as any)).rejects.toThrow(/negative/i)
-  })
-})
-
-// ---------------------------------------------------------------------------
-// F3 — no replay / double-execution guard
-// ---------------------------------------------------------------------------
-
-describe('F3 [FIXED]: executeSwap rejects concurrent reuse of one RFQ', () => {
-  it('two concurrent calls with the same quote produce one maker execution', async () => {
-    let calls = 0
-    const swap = swapWithProto({
-      swap: async () => (calls++, { paymentHash: `ph${calls}`, status: 'Waiting', tokenInAmount: 1, tokenOutAmount: 1 }),
-    })
-    const results = await Promise.allSettled([
-      swap.executeSwap(APPROVED as any),
-      swap.executeSwap(APPROVED as any),
-    ])
-    expect(calls).toBe(1)
-    expect(results.filter((result) => result.status === 'rejected')).toHaveLength(1)
   })
 })
 

@@ -16,9 +16,6 @@ import {
   ConnectionInfo,
   TransactionFilter,
   TransactionStatus,
-  QuoteRequest,
-  Quote,
-  SwapResult,
   ProtocolError,
 } from '../../types/base'
 import { getCapabilities } from '../../capabilities'
@@ -28,14 +25,10 @@ import { decodeBolt11, decodeBolt11Invoice, isBolt11 } from '../../lib/bolt11'
 import { assertSafeToSign } from '../../lib/ln-message-sign'
 import { mapRgbStatus, rgbBtcAsset, rgbNiaAsset, rgbAssetBalance, rgbListedAssets, rgbListedAsset, RLN_PROFILE } from './RgbCore'
 import { BaseWdkAdapter } from './BaseWdkAdapter'
-import { KaleidoswapSwap, type SwapQuoteRequest } from '../../swap/KaleidoswapSwap'
 import { resolveWalletSeed } from '../../lib/wallet-seed'
 import { defaultRgbFeeRate } from '../../lib/rgb-fee-policy'
 import { applyTransactionFilter } from '../../lib/transaction-filter'
 import { roundedMsatToSat, toSafeAmountNumber } from '../../lightning/amounts'
-import { sha256 } from '@noble/hashes/sha2.js'
-import { bytesToHex } from '@noble/hashes/utils.js'
-import type { KaleidoswapSwapRecord } from '../../swap/kaleidoswap-swap-store'
 
 export interface RlnAdapterConfig extends BaseProtocolConfig {
   protocol: 'RGB_LN'
@@ -43,10 +36,6 @@ export interface RlnAdapterConfig extends BaseProtocolConfig {
   mnemonic: string
   /** Base URL of the RLN HTTP API (e.g. http://localhost:3001). */
   nodeUrl: string
-  /** KaleidoSwap maker API base URL (for cross-asset RFQ swaps). */
-  makerUrl?: string
-  /** Maximum maker quote from-leg divergence in bps. Defaults to 100 (1%). */
-  maxQuoteSlippageBps?: number
   /** BIP-44 account index (default 0). */
   accountIndex?: number
   /**
@@ -111,17 +100,10 @@ export class RlnWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter {
   readonly capabilities = PROTOCOL_OPERATIONS.RGB_LN
   readonly supportedLayers: Layer[] = getCapabilities('RGB_LN').layers
 
-  /** KaleidoSwap maker base URL, for cross-asset RFQ swaps (Option C: swaps live in the adapter). */
-  private makerUrl = ''
-  private maxQuoteSlippageBps: number | undefined
-
-  /** Swap capability also depends on a configured maker. */
+  /** Maker swaps are not wired on the WDK path until they move to the v2 maker API. */
   supportsSwaps(): boolean {
-    return super.supportsSwaps() && !!this.makerUrl
+    return false
   }
-  /** Lazily-built maker swap client, bound to this connected account. */
-  private swap: KaleidoswapSwap | null = null
-  private swapWalletId = ''
   /** Host opt-in for fund-moving escape-hatch ops (see RLN_PRIVILEGED_OPS). */
   private allowPrivilegedOps = false
 
@@ -132,18 +114,14 @@ export class RlnWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter {
     if (!cfg.nodeUrl) throw new ProtocolError('RlnWdkAdapter requires a nodeUrl', 'RGB_LN', 'CONFIG')
     await this.releasePreviousConnection()
     this.network = cfg.network ?? 'mainnet'
-    this.makerUrl = cfg.makerUrl ?? ''
-    this.maxQuoteSlippageBps = cfg.maxQuoteSlippageBps
-    this.swap = null
     this.allowPrivilegedOps = cfg.allowPrivilegedOps === true
     // @ts-ignore — declared as a workspace/optional dep; resolved at runtime.
-    const mod = await loadWdkModule('@kaleidorg/wdk-wallet-rln', () => import('@kaleidorg/wdk-wallet-rln'))
+    const mod = await loadWdkModule('@kaleidoswap/wdk-wallet-rln', () => import('@kaleidoswap/wdk-wallet-rln'))
     const RlnWalletManager = mod.default ?? mod
     // Resolve to seed bytes so nsec/hex-rooted wallets bypass the WDK base's
     // BIP-39 string validation (which throws "The seed phrase is invalid").
     const walletSeed = resolveWalletSeed(cfg.mnemonic)
     const accountIndex = cfg.accountIndex ?? 0
-    this.swapWalletId = `${this.network}:${accountIndex}:${bytesToHex(sha256(walletSeed))}`
     this.manager = new RlnWalletManager(walletSeed, {
       nodeUrl: cfg.nodeUrl,
       apiKey: cfg.jwt ?? cfg.apiKey,
@@ -156,12 +134,6 @@ export class RlnWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter {
     try {
       await super.disconnect()
     } finally {
-      // Base clears manager/account/mnemonic; this adapter also holds a
-      // maker-bound swap client and its URL, which must not outlive disconnect.
-      this.swap = null
-      this.swapWalletId = ''
-      this.makerUrl = ''
-      this.maxQuoteSlippageBps = undefined
       this.allowPrivilegedOps = false
     }
   }
@@ -585,59 +557,6 @@ export class RlnWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter {
     const balance: any = await this.account.getBtcBalance()
     const empty = { settled: 0, future: 0, spendable: 0 }
     return { vanilla: balance?.vanilla ?? empty, colored: balance?.colored ?? empty }
-  }
-
-  // --- Swaps (Option C: the adapter owns swaps, delegating to the WDK maker module) -------
-  /** Lazily bind the KaleidoSwap maker client to this connected account. */
-  private ensureSwap(): KaleidoswapSwap {
-    this.assertConnected()
-    if (!this.makerUrl) {
-      throw new ProtocolError('RLN swaps require a makerUrl in the adapter config', 'RGB_LN', 'CONFIG')
-    }
-    if (!this.swap) {
-      this.swap = new KaleidoswapSwap(this.account, {
-        baseUrl: this.makerUrl,
-        maxQuoteSlippageBps: this.maxQuoteSlippageBps,
-        walletId: this.swapWalletId || undefined,
-      })
-    }
-    return this.swap
-  }
-
-  /**
-   * Quote a cross-asset swap via the KaleidoSwap maker RFQ. `QuoteRequest` carries
-   * no layer hints, so callers pass `fromLayer`/`toLayer` as extra fields;
-   * they default to the RGB-LN layers.
-   */
-  async getSwapQuote(request: QuoteRequest): Promise<Quote> {
-    const req = request as SwapQuoteRequest
-    return this.ensureSwap().getQuote({
-      ...request,
-      fromLayer: req.fromLayer ?? 'RGB_LN',
-      toLayer: req.toLayer ?? 'RGB_LN',
-    })
-  }
-
-  /**
-   * Execute an approved quote as an atomic swap. The maker binds execution to the
-   * quote's rfq id and exact raw amounts; settlement is an HTLC to this adapter's
-   * own node — no receiver address, no deposit leg.
-   */
-  async executeSwap(quote: Quote): Promise<SwapResult> {
-    return this.ensureSwap().executeSwap(quote)
-  }
-
-  /** `swapId` is the atomic swap's payment hash. */
-  async getSwapStatus(swapId: string, accessToken?: string): Promise<SwapResult> {
-    return this.ensureSwap().getSwapStatus(swapId, accessToken)
-  }
-
-  async listIncompleteSwaps(): Promise<KaleidoswapSwapRecord[]> {
-    return this.ensureSwap().listIncompleteSwaps()
-  }
-
-  async resumeSwap(identifier: string, accessToken?: string): Promise<SwapResult> {
-    return this.ensureSwap().resumeSwap(identifier, accessToken)
   }
 
   // --- Escape hatch -------------------------------------------------------

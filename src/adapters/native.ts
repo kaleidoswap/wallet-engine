@@ -34,4 +34,3 @@ export {
   type ArkadeIntentsVenueLike,
 } from '../lib/arkade-intents-client-manager'
 export { kaleidoClientManager, type KaleidoClientConfig } from '../lib/kaleido-client-manager'
-export { flashnetClientManager } from '../lib/flashnet-client-manager'
