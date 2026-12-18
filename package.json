@@ -153,7 +153,7 @@
     "@buildonspark/spark-sdk": "^0.15.0",
     "kaleidoswap": "^0.18.0",
     "@kaleidoswap/wdk-wallet-liquid": "1.0.0-beta.12",
-    "@utexo/rgb-lib-wasm": "npm:@kaleidoswap/rgb-lib-wasm@1.0.0-ks.16",
+    "@utexo/rgb-lib-wasm": "npm:@kaleidoswap/rgb-lib-wasm@1.0.0-ks.21",
     "@kaleidoswap/wdk-wallet-rln": "^1.0.0-beta.6",
     "@secondts/bark": "^0.27.0",
     "@secondts/bark-react-native": "0.27.0",
