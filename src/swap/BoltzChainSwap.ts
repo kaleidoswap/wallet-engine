@@ -167,6 +167,16 @@ const DEFAULT_TIMEOUT_MARGIN_BLOCKS: Record<ChainKind, number> = {
   liquid: 10,
 }
 
+/**
+ * The most blocks our own lockup may wait for its refund on mainnet: fourteen
+ * days. Test networks have other block times, so there the timeout only has to
+ * lie ahead of the tip.
+ */
+const MAX_REFUND_WAIT_BLOCKS: Record<ChainKind, number> = {
+  bitcoin: 14 * 24 * 6,
+  liquid: 14 * 24 * 60,
+}
+
 const DEFAULT_MIN_LOCKUP_CONFIRMATIONS = 1
 
 const TXID_RE = /^[0-9a-f]{64}$/i
@@ -403,6 +413,26 @@ export class BoltzChainSwap {
     const margin = this.config.claimTimeoutMarginBlocks?.[chain] ?? DEFAULT_TIMEOUT_MARGIN_BLOCKS[chain]
     if (!Number.isSafeInteger(margin) || margin < 0 || claimTimeoutBlockHeight <= tip + margin) {
       throw new ProtocolError('Insufficient claim timeout headroom', 'BTC', 'CLAIM_WINDOW_CLOSED')
+    }
+    // Our lockup is ours again only at its timeout, so a maker must not be able
+    // to set one that has passed or that keeps the coins out of reach for years.
+    const refundTimeoutBlockHeight = toSats(
+      response?.lockupDetails?.timeoutBlockHeight, 'lockupDetails.timeoutBlockHeight'
+    )
+    const fromChain = ASSET_CHAIN_KIND[from]
+    const fromProvider = this.chainData(fromChain)
+    if (!fromProvider) {
+      throw new ProtocolError('Creating a chain swap requires trusted source chain data', 'BTC', 'NO_CHAIN_DATA')
+    }
+    const fromTip = await fromProvider.tipHeight(fromChain)
+    if (!Number.isSafeInteger(fromTip) || fromTip < 0) {
+      throw new ProtocolError('Invalid trusted chain tip', 'BTC', 'BAD_RESPONSE')
+    }
+    if (
+      refundTimeoutBlockHeight <= fromTip ||
+      (network === 'mainnet' && refundTimeoutBlockHeight > fromTip + MAX_REFUND_WAIT_BLOCKS[fromChain])
+    ) {
+      throw new ProtocolError('Unusable refund timeout', 'BTC', 'REFUND_TIMEOUT_OUT_OF_RANGE')
     }
     const now = Date.now()
     const record: BoltzChainSwapRecord = {

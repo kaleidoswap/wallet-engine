@@ -50,7 +50,7 @@ function installFakeSdk(overrides: Record<string, any> = {}) {
     chainPairs: async () => PAIR,
     createChainSwap: async (_network: string, req: any) => ({
       id: 'swap-1',
-      lockupDetails: { lockupAddress: 'bcrt1qlockup', amount: BigInt(req.userLockAmount) },
+      lockupDetails: { lockupAddress: 'bcrt1qlockup', amount: BigInt(req.userLockAmount), timeoutBlockHeight: 1000n },
       claimDetails: { lockupAddress: 'el1qclaim', amount: 99_000n, timeoutBlockHeight: 5000n },
     }),
     swap: async () => ({ status: 'swap.created' }),
@@ -247,6 +247,38 @@ describe('createSwap', () => {
     },
   )
 
+  const withRefundTimeout = (timeoutBlockHeight: unknown) => ({
+    createChainSwap: async (_network: string, req: any) => ({
+      id: 'swap-1',
+      lockupDetails: { lockupAddress: 'bcrt1qlockup', amount: BigInt(req.userLockAmount), timeoutBlockHeight },
+      claimDetails: { lockupAddress: 'el1qclaim', amount: 99_000n, timeoutBlockHeight: 5000n },
+    }),
+  })
+
+  it.each([undefined, 900n, 899n])(
+    'does not return a funding record for a refund timeout of %s at tip 900', async (timeout) => {
+      installFakeSdk(withRefundTimeout(timeout))
+      const store = new BoltzChainSwapStore(new MemoryStorage())
+      const swap = new BoltzChainSwap({ mnemonic: 'test mnemonic', chainData: creationChainData }, store)
+      await expect(swap.createSwap(PARAMS)).rejects.toThrow(/refund timeout|timeoutBlockHeight/i)
+      expect(await store.get('swap-1')).toBeNull()
+    },
+  )
+
+  it('bounds the refund timeout to fourteen days on mainnet only', async () => {
+    const far = 900n + 2017n
+    installFakeSdk(withRefundTimeout(far))
+    await expect(makeSwap().createSwap(PARAMS)).resolves.toBeDefined()
+
+    installFakeSdk(withRefundTimeout(far))
+    ;(boltzSwapClientManager as any).config = { network: 'mainnet' }
+    await expect(makeSwap().createSwap(PARAMS)).rejects.toThrow(/refund timeout/i)
+
+    installFakeSdk(withRefundTimeout(900n + 2016n))
+    ;(boltzSwapClientManager as any).config = { network: 'mainnet' }
+    await expect(makeSwap().createSwap(PARAMS)).resolves.toBeDefined()
+  })
+
   it('persists the record before returning it', async () => {
     const store = new BoltzChainSwapStore(new MemoryStorage())
     const swap = new BoltzChainSwap({ mnemonic: 'test mnemonic', chainData: creationChainData }, store)
@@ -296,7 +328,7 @@ describe('createSwap', () => {
     installFakeSdk({
       createChainSwap: async () => ({
         id: 'swap-1',
-        lockupDetails: { lockupAddress: 'bcrt1qlockup', amount: 100_500n },
+        lockupDetails: { lockupAddress: 'bcrt1qlockup', amount: 100_500n, timeoutBlockHeight: 1000n },
         claimDetails: { lockupAddress: 'el1qclaim', amount: 99_000n, timeoutBlockHeight: 5000n },
       }),
     })
@@ -307,7 +339,7 @@ describe('createSwap', () => {
     installFakeSdk({
       createChainSwap: async () => ({
         id: 'swap-1',
-        lockupDetails: { lockupAddress: 'bcrt1qlockup', amount: 100_000 },
+        lockupDetails: { lockupAddress: 'bcrt1qlockup', amount: 100_000, timeoutBlockHeight: 1000 },
         claimDetails: { lockupAddress: 'el1qclaim', amount: 98_999.5, timeoutBlockHeight: 5000 },
       }),
     })
@@ -321,7 +353,7 @@ describe('createSwap', () => {
         sent = req
         return {
           id: 'swap-1',
-          lockupDetails: { lockupAddress: 'a', amount: BigInt(PARAMS.amountSat) },
+          lockupDetails: { lockupAddress: 'a', amount: BigInt(PARAMS.amountSat), timeoutBlockHeight: 1000n },
           claimDetails: { lockupAddress: 'b', amount: 99_000n, timeoutBlockHeight: 5000n },
         }
       },
@@ -337,7 +369,7 @@ describe('createSwap', () => {
   it('rejects a response missing the swap id rather than storing a headless record', async () => {
     installFakeSdk({
       createChainSwap: async () => ({
-        lockupDetails: { lockupAddress: 'a', amount: 1n },
+        lockupDetails: { lockupAddress: 'a', amount: 1n, timeoutBlockHeight: 1000n },
         claimDetails: { lockupAddress: 'b', amount: 1n },
       }),
     })
@@ -506,7 +538,7 @@ describe('claim guards', () => {
     createdAt: 1,
     updatedAt: 1,
     response: encode({
-      lockupDetails: { lockupAddress: BTC_LOCKUP, amount: 100_000n },
+      lockupDetails: { lockupAddress: BTC_LOCKUP, amount: 100_000n, timeoutBlockHeight: 1000n },
       claimDetails: { lockupAddress: LIQUID_LOCKUP, amount: 99_000n, timeoutBlockHeight: 5000n },
     }),
   }
@@ -581,7 +613,7 @@ describe('claim guards', () => {
         to: 'BTC',
         lockupAddress: LIQUID_LOCKUP,
         response: encode({
-          lockupDetails: { lockupAddress: LIQUID_LOCKUP, amount: 100_000n },
+          lockupDetails: { lockupAddress: LIQUID_LOCKUP, amount: 100_000n, timeoutBlockHeight: 6000n },
           claimDetails: { lockupAddress: BTC_LOCKUP, amount: 99_000n, timeoutBlockHeight: 5000n },
         }),
       } as any,
