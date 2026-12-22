@@ -574,28 +574,19 @@ export class ArkadeAdapter implements IProtocolAdapter {
     }
     try {
       const wallet = this.wallet();
-      const history = (await wallet.getTransactionHistory()) as Array<{
-        key?: { txid?: string } | string;
-        settled?: boolean;
-        type?: string;
-        amount?: number;
-      }>;
-      const match = history.find((entry) => {
-        const key = entry?.key;
-        const id = typeof key === "string" ? key : key?.txid;
-        return id === paymentHash;
-      });
+      const history = await wallet.getTransactionHistory();
+      // Unused key fields are empty strings; `paymentHash` is non-empty here.
+      const match = history.find(({ key }) =>
+        [key?.arkTxid, key?.commitmentTxid, key?.boardingTxid].includes(paymentHash),
+      );
       if (!match) {
         return { paymentHash, status: "pending" as TransactionStatus };
       }
-      // Arkade's reference wallet treats SENT history rows as settled while
-      // leaving unsettled RECEIVED rows as preconfirmed/pending.
-      const isSent = match.type === "SENT";
       return {
         paymentHash,
-        status: (isSent || match.settled ? "confirmed" : "pending") as TransactionStatus,
-        amount: match.amount,
-        timestamp: Date.now(),
+        status: (match.settled ? "confirmed" : "pending") as TransactionStatus,
+        amount: Math.abs(match.amount),
+        timestamp: match.createdAt || Date.now(),
       };
     } catch (error: unknown) {
       log.warn("[ArkadeAdapter] getPaymentStatus history lookup failed:", error);

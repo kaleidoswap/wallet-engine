@@ -14,7 +14,7 @@
  * and spark-converters is dynamic-imported on demand.
  */
 
-import { sparkInvoiceAmount } from '../../lib/spark-invoice-amount'
+import { assertSparkTokenInvoiceTerms, sparkInvoiceAmount } from '../../lib/spark-invoice-amount'
 import { IProtocolAdapter, BaseProtocolConfig } from '../IProtocolAdapter'
 import {
   ProtocolType,
@@ -1017,6 +1017,7 @@ export class SparkWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter 
         const network = this.sdk.getNetworkFromSparkAddress(destination)
         const decoded = this.sdk.decodeSparkAddress(destination, network)
         if (decoded.sparkInvoiceFields) {
+          assertSparkTokenInvoiceTerms(decoded, { assetId: params.assetId, amount: tokenAmount })
           const response: any = await wallet.fulfillSparkInvoice([
             { invoice: destination, amount: BigInt(tokenAmount) },
           ])

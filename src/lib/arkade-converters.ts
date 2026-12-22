@@ -49,9 +49,8 @@ export async function convertArkTxToUnifiedAll(
     const baseTxId =
       tx.key?.arkTxid || tx.key?.commitmentTxid || tx.key?.boardingTxid || `ark-${timestamp}`;
 
-    // Arkade's reference wallet treats all SENT history rows as settled while
-    // preserving unsettled RECEIVED rows as preconfirmed/pending.
-    const status: "confirmed" | "pending" = isSend || tx.settled ? "confirmed" : "pending";
+    // An unsettled SENT row is an offboard still in flight, not a final payment.
+    const status: "confirmed" | "pending" = tx.settled ? "confirmed" : "pending";
     const direction: "send" | "receive" = isSend ? "send" : "receive";
 
     const assetEntries: Array<{ assetId: string; amount: number }> = Array.isArray(tx.assets)

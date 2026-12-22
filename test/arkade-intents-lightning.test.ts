@@ -309,6 +309,32 @@ describe('Ark -> Lightning (two-step send)', () => {
   })
 })
 
+describe('quoted amounts are bound to the request', () => {
+  it.each([4_000, 6_000, undefined])('does not reuse a quote paying %s sats for a 5000 sat invoice', async (toAmount) => {
+    const { intents, store, fund } = setup()
+    const q = await intents.quoteSend(INV_5000)
+    const record = (await store.get(q.id))!
+    await store.put({ ...record, quote: { ...(record.quote as object), to_amount: toAmount } } as ArkadeIntentsRecord)
+    await expect(intents.quoteSend(INV_5000)).rejects.toMatchObject({ kind: 'already_quoted' })
+    expect(fund).not.toHaveBeenCalled()
+  })
+
+  it('still reuses a quote for the same amount', async () => {
+    const { intents, venue } = setup()
+    const q = await intents.quoteSend(INV_5000)
+    expect((await intents.quoteSend(INV_5000)).id).toBe(q.id)
+    expect(venue.prepareLightningSend).toHaveBeenCalledOnce()
+  })
+
+  it('refuses a receive that credits less than requested, even within the fee ceiling', async () => {
+    const { intents, venue } = setup()
+    const real = venue.prepareLightningReceive.getMockImplementation()!
+    venue.prepareLightningReceive.mockImplementationOnce(async (args) => ({ ...(await real(args)), summary: { toAmountSats: 980 } }))
+    await expect(intents.createReceive(990)).rejects.toMatchObject({ code: 'INVALID_QUOTE' })
+    expect(venue.notifyFunded).not.toHaveBeenCalled()
+  })
+})
+
 describe('funding safety', () => {
   it('keeps pending sends separate across wallets with the same RFQ id', async () => {
     const { intents, fund } = setup()

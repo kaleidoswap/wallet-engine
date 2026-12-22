@@ -7,6 +7,22 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+## [1.0.0-beta.117] - 2026-12-22
+
+### Changed
+
+- Spark token sends to an invoice require its token and amount to match the
+  request, and refuse sats invoices.
+- Lightning on Arkade: a stored send quote is reused only for the same invoice
+  amount, and a receive must credit at least the requested amount.
+
+### Fixed
+
+- `ArkadeAdapter.getPaymentStatus` finds transactions by their Arkade,
+  commitment or boarding ID. Unsettled sends stay `pending`, also in history.
+- The legacy Arkade swap store is kept while a chain swap has no recorded user
+  refund.
+
 ## [1.0.0-beta.116] - 2026-12-18
 
 ### Added
