@@ -30,7 +30,6 @@ const FINAL_REVERSE = new Set([
   "transaction.refunded",
   "swap.expired",
 ]);
-const FINAL_CHAIN = new Set(["transaction.claimed", "transaction.refunded"]);
 
 /** Conservative: anything not provably settled or refunded counts as unfinished. */
 export function isFinalLegacySwap(record: LegacySwapRecord): boolean {
@@ -38,10 +37,11 @@ export function isFinalLegacySwap(record: LegacySwapRecord): boolean {
   switch (record.type) {
     case "reverse":
       return FINAL_REVERSE.has(record.status ?? "");
+    // `transaction.refunded` is the maker taking back its own lockup; ours is
+    // only settled by the maker's claim or by `refunded` above.
     case "submarine":
-      return record.status === "transaction.claimed";
     case "chain":
-      return FINAL_CHAIN.has(record.status ?? "");
+      return record.status === "transaction.claimed";
     default:
       return false;
   }

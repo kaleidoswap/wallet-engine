@@ -660,14 +660,16 @@ export class ArkadeIntentsLightning {
     }
     const q = (record.quote ?? {}) as Record<string, unknown>
     const validUntil = num(q.valid_until)
+    const toAmount = num(q.to_amount)
     if (
       record.phase === 'prepared' &&
+      // A second invoice can reuse the hash with another amount; the solver pays the quoted one.
+      toAmount === facts.amountSats &&
       !record.legacyAdopted &&
       validUntil != null &&
       validUntil > this.now() + FUNDING_MARGIN_SECONDS
     ) {
       const fundAmountSats = num(record.fundAmountSats) ?? 0
-      const toAmount = num(q.to_amount) ?? facts.amountSats
       const quote: ArkadeLightningSendQuote = {
         id: record.id,
         invoice: facts.raw,
@@ -906,6 +908,13 @@ export class ArkadeIntentsLightning {
     const credited = num(prepared.summary?.toAmountSats) ?? (amountSide === 'to' ? amountSats : undefined)
     if (credited == null || credited > facts.amountSats) {
       throw new ProtocolError('Solver quote does not state what lands on Arkade', 'ARKADE', 'INVALID_QUOTE')
+    }
+    if (amountSide === 'to' && credited < amountSats) {
+      throw new ProtocolError(
+        `Solver credits ${credited} sats on Arkade, less than the requested ${amountSats}`,
+        'ARKADE',
+        'INVALID_QUOTE',
+      )
     }
     const ceiling = this.feeCeiling(amountSide === 'from' ? facts.amountSats : amountSats, opts.maxFeeSats)
     if (facts.amountSats - credited > ceiling) {
