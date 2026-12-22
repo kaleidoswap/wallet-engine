@@ -953,6 +953,12 @@ export class RgbLibWasmAdapter
     witness?: boolean
     /** Host-supplied assignment, e.g. { type: 'Fungible', value: 100 }. */
     assignment?: { type?: string; value?: number } | null
+    /** Number of transfers this invoice can receive (rgb-lib quota, default 1). */
+    quota?: number | null
+    /** How received amounts are checked: 'Whatever' (default), 'Exact', or 'AtLeast'. */
+    receiveAmountPolicy?: 'Whatever' | 'Exact' | 'AtLeast' | null
+    /** Proxy consignment encryption: 'Required' (default), 'Optional', or 'Unsupported'. */
+    encryption?: 'Required' | 'Optional' | 'Unsupported' | null
   }): Promise<any> {
     this.assertConnected()
     return this.receiveRgb(params)
@@ -970,6 +976,9 @@ export class RgbLibWasmAdapter
     durationSeconds?: number | null
     minConfirmations?: number
     witness?: boolean
+    quota?: number | null
+    receiveAmountPolicy?: 'Whatever' | 'Exact' | 'AtLeast' | null
+    encryption?: 'Required' | 'Optional' | 'Unsupported' | null
   }): Promise<any> {
     const fungibleValue =
       opts.amount != null
@@ -984,18 +993,33 @@ export class RgbLibWasmAdapter
       : fungibleValue != null
         ? { Fungible: Number(fungibleValue) }
         : 'Any'
+    // 'Exact' and 'AtLeast' require a positive fungible amount in rgb-lib; fall back to 'Whatever'.
+    const amountPolicy =
+      fungibleValue != null &&
+      Number(fungibleValue) > 0 &&
+      (opts.receiveAmountPolicy === 'Exact' || opts.receiveAmountPolicy === 'AtLeast')
+        ? opts.receiveAmountPolicy
+        : 'Whatever'
+    const encryption =
+      opts.encryption === 'Required' ||
+      opts.encryption === 'Optional' ||
+      opts.encryption === 'Unsupported'
+        ? opts.encryption
+        : null
+    const quota =
+      opts.quota != null && Number.isInteger(opts.quota) && opts.quota >= 1 ? opts.quota : null
     // rgb-lib takes an absolute expiration and reserves the invoice on the proxy.
     const expirationTimestamp = nowSeconds() + (opts.durationSeconds ?? DEFAULT_RECEIVE_DURATION_SECS)
     const args = [
       this.online,
       opts.assetId ?? null,
       assignment,
-      // the requested amount is a hint, as before rgb-lib-wasm took a policy
-      'Whatever',
+      amountPolicy,
       expirationTimestamp,
       this.transportEndpoints,
       opts.minConfirmations ?? 1,
-      null,
+      encryption,
+      quota,
     ] as const
     const res: any = await (opts.witness
       ? this.account.witnessReceive(...args)
