@@ -7,6 +7,8 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+## [1.0.0-beta.117] - 2026-12-22
+
 ### Changed
 
 - Spark token sends to an invoice require its token and amount to match the
