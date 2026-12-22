@@ -22,7 +22,7 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    # Required reviewers and the NPM_TOKEN secret belong to this environment.
+    # This environment requires a reviewer before the job can run.
     environment: npm-release
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
