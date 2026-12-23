@@ -124,6 +124,8 @@ describe('isFinalLegacySwap', () => {
     expect(isFinalLegacySwap({ type: 'submarine', status: 'invoice.failedToPay' })).toBe(false)
     expect(isFinalLegacySwap({ type: 'reverse', status: 'transaction.confirmed' })).toBe(false)
     expect(isFinalLegacySwap({ type: 'chain', status: 'transaction.claimed' })).toBe(true)
+    expect(isFinalLegacySwap({ type: 'chain', status: 'transaction.refunded' })).toBe(false)
+    expect(isFinalLegacySwap({ type: 'chain', status: 'transaction.refunded', refunded: true })).toBe(true)
     expect(isFinalLegacySwap({ status: 'invoice.settled' })).toBe(false)
   })
 })

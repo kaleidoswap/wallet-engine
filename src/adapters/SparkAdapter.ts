@@ -5,7 +5,7 @@
  * SDK amounts are in SATS; balance comes back as bigint.
  */
 
-import { sparkInvoiceAmount } from "../lib/spark-invoice-amount";
+import { assertSparkTokenInvoiceTerms, sparkInvoiceAmount } from "../lib/spark-invoice-amount";
 import { ExitSpeed } from "@buildonspark/spark-sdk/types";
 import type { CoopExitFeeQuote } from "@buildonspark/spark-sdk/types";
 import type { Bech32mTokenIdentifier, SparkAddressFormat } from "@buildonspark/spark-sdk";
@@ -1378,6 +1378,7 @@ export class SparkAdapter implements IProtocolAdapter {
 
         if (decoded.sparkInvoiceFields) {
           // Spark token invoice — use fulfillSparkInvoice
+          assertSparkTokenInvoiceTerms(decoded, { assetId: params.assetId, amount: tokenAmount });
           const response = await wallet.fulfillSparkInvoice([
             {
               invoice: destination as SparkAddressFormat,

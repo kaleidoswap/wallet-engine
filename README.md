@@ -280,7 +280,7 @@ surface; `sendPayment` accepts sats invoices only.
 
 ### `kaleidoswap` versions
 
-The engine needs `kaleidoswap` 0.19 (peer range `^0.19.0`), for both the
+The engine needs `kaleidoswap` 0.18 or 0.19 (peer range `^0.18.0 || ^0.19.0`), for both the
 BTC ↔ L-BTC chain swaps (`BoltzChainSwap`) and the Arkade Intents venue
 (`kaleidoswap/arkade`) behind Lightning on Arkade. Up to 0.16 the SDK was published
 as `@kaleidorg/swap-sdk`; a host that still registers its module loader under that

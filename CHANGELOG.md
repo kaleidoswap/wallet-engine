@@ -9,11 +9,28 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ### Changed
 
-- The `kaleidoswap` peer is now `^0.19.0`. No engine API changes. For hosts:
-  the Arkade Intents venue in 0.19 accepts `@arkade-os/sdk` up to 0.5.21 and
+- The optional `kaleidoswap` peer accepts 0.19.x as well as 0.18.x
+  (`^0.18.0 || ^0.19.0`). No engine API changes. For hosts that move to 0.19:
+  its Arkade Intents venue accepts `@arkade-os/sdk` up to 0.5.21 and
   `@arkade-os/swap` up to 0.1.23, and on `signet` the SDK's default Bitcoin
   Esplora, which `BoltzChainSwap` broadcasts through when `bitcoinEsploraUrl`
   is not set, is `https://esplora.mutinynet.kaleidoswap.com`.
+
+## [1.0.0-beta.117] - 2026-12-22
+
+### Changed
+
+- Spark token sends to an invoice require its token and amount to match the
+  request, and refuse sats invoices.
+- Lightning on Arkade: a stored send quote is reused only for the same invoice
+  amount, and a receive must credit at least the requested amount.
+
+### Fixed
+
+- `ArkadeAdapter.getPaymentStatus` finds transactions by their Arkade,
+  commitment or boarding ID. Unsettled sends stay `pending`, also in history.
+- The legacy Arkade swap store is kept while a chain swap has no recorded user
+  refund.
 
 ## [1.0.0-beta.116] - 2026-12-18
 
