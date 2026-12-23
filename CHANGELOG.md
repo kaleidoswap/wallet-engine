@@ -7,6 +7,8 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+## [1.0.0-beta.118] - 2026-12-23
+
 ### Added
 
 - RGB-L1: `RgbLibWasmAdapter.createRgbInvoice` takes `quota`,
