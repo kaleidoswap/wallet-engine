@@ -7,6 +7,12 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+### Added
+
+- RGB-L1: `RgbLibWasmAdapter.createRgbInvoice` takes `quota`,
+  `receiveAmountPolicy` and `encryption`. Invalid values are refused, and
+  `Exact` / `AtLeast` need a positive amount. Defaults are unchanged.
+
 ### Changed
 
 - The optional `kaleidoswap` peer accepts 0.19.x as well as 0.18.x

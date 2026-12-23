@@ -165,6 +165,40 @@ describe('RgbLibWasmAdapter', () => {
     expect(witness[0]).toEqual({ assetId: 'rgb:X', assignment: 'Any' })
   })
 
+  it.each([false, true])('createRgbInvoice forwards the receive terms (witness: %s)', async (witness) => {
+    const receive = vi.fn(async (..._args: any[]) => ({ invoice: 'inv', recipientId: 'r' }))
+    const adapter = connected(witness ? { witnessReceive: receive } : { blindReceive: receive })
+    const assignment = { type: 'Fungible', value: 5 }
+
+    await adapter.createRgbInvoice({
+      assetId: 'rgb:X', witness, assignment, quota: 3, receiveAmountPolicy: 'Exact', encryption: 'Optional',
+    })
+    expect(receive.mock.calls[0]![3]).toBe('Exact')
+    expect(receive.mock.calls[0]!.slice(7)).toEqual(['Optional', 3])
+
+    await adapter.createRgbInvoice({ assetId: 'rgb:X', witness, assignment })
+    expect(receive.mock.calls[1]![3]).toBe('Whatever')
+    expect(receive.mock.calls[1]!.slice(7)).toEqual([null, null])
+  })
+
+  it.each([
+    ['Exact without an amount', { receiveAmountPolicy: 'Exact' }],
+    ['AtLeast with a zero amount', { receiveAmountPolicy: 'AtLeast', amount: 0 }],
+    ['Exact for a non-fungible asset', { receiveAmountPolicy: 'Exact', amount: 1, assignment: { type: 'NonFungible' } }],
+    ['an unknown policy', { receiveAmountPolicy: 'AtMost', amount: 5 }],
+    ['a zero quota', { quota: 0 }],
+    ['a fractional quota', { quota: 1.5 }],
+    ['a quota above 32 bits', { quota: 2 ** 32 }],
+    ['an unknown encryption', { encryption: 'None' }],
+  ])('createRgbInvoice refuses %s', async (_name, terms) => {
+    const blindReceive = vi.fn()
+    const adapter = connected({ blindReceive })
+    await expect(adapter.createRgbInvoice({ assetId: 'rgb:X', ...terms } as any)).rejects.toMatchObject({
+      code: 'INVALID_REQUEST',
+    })
+    expect(blindReceive).not.toHaveBeenCalled()
+  })
+
   it('sends an asset to an invoice via begin → signPsbt → end', async () => {
     const seen: any = {}
     const adapter = connected({

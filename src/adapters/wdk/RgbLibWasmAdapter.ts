@@ -953,6 +953,12 @@ export class RgbLibWasmAdapter
     witness?: boolean
     /** Host-supplied assignment, e.g. { type: 'Fungible', value: 100 }. */
     assignment?: { type?: string; value?: number } | null
+    /** Number of transfers this invoice can receive (rgb-lib quota, default 1). */
+    quota?: number | null
+    /** How received amounts are checked: 'Whatever' (default), or 'Exact' / 'AtLeast', which need an amount. */
+    receiveAmountPolicy?: 'Whatever' | 'Exact' | 'AtLeast' | null
+    /** Proxy consignment encryption: 'Required' (default), 'Optional', or 'Unsupported'. */
+    encryption?: 'Required' | 'Optional' | 'Unsupported' | null
   }): Promise<any> {
     this.assertConnected()
     return this.receiveRgb(params)
@@ -970,6 +976,9 @@ export class RgbLibWasmAdapter
     durationSeconds?: number | null
     minConfirmations?: number
     witness?: boolean
+    quota?: number | null
+    receiveAmountPolicy?: 'Whatever' | 'Exact' | 'AtLeast' | null
+    encryption?: 'Required' | 'Optional' | 'Unsupported' | null
   }): Promise<any> {
     const fungibleValue =
       opts.amount != null
@@ -984,18 +993,19 @@ export class RgbLibWasmAdapter
       : fungibleValue != null
         ? { Fungible: Number(fungibleValue) }
         : 'Any'
+    const { amountPolicy, encryption, quota } = receiveTerms(opts, nonFungible ? undefined : fungibleValue)
     // rgb-lib takes an absolute expiration and reserves the invoice on the proxy.
     const expirationTimestamp = nowSeconds() + (opts.durationSeconds ?? DEFAULT_RECEIVE_DURATION_SECS)
     const args = [
       this.online,
       opts.assetId ?? null,
       assignment,
-      // the requested amount is a hint, as before rgb-lib-wasm took a policy
-      'Whatever',
+      amountPolicy,
       expirationTimestamp,
       this.transportEndpoints,
       opts.minConfirmations ?? 1,
-      null,
+      encryption,
+      quota,
     ] as const
     const res: any = await (opts.witness
       ? this.account.witnessReceive(...args)
@@ -2550,6 +2560,38 @@ function formatOutpoint(outpoint: unknown): string {
     if (txid != null && vout != null) return `${txid}:${vout}`
   }
   return ''
+}
+
+const RECEIVE_AMOUNT_POLICIES = ['Whatever', 'Exact', 'AtLeast'] as const
+const RECEIVE_ENCRYPTIONS = ['Required', 'Optional', 'Unsupported'] as const
+const MAX_QUOTA = 0xffffffff
+
+/** Refuse terms rgb-lib cannot honour, so an invoice never carries weaker ones than requested. */
+function receiveTerms(
+  opts: {
+    quota?: number | null
+    receiveAmountPolicy?: (typeof RECEIVE_AMOUNT_POLICIES)[number] | null
+    encryption?: (typeof RECEIVE_ENCRYPTIONS)[number] | null
+  },
+  fungibleValue: number | undefined,
+) {
+  const invalid = (message: string) => new ProtocolError(message, 'RGB_L1', 'INVALID_REQUEST')
+  const amountPolicy = opts.receiveAmountPolicy ?? 'Whatever'
+  const encryption = opts.encryption ?? null
+  const quota = opts.quota ?? null
+  if (!RECEIVE_AMOUNT_POLICIES.includes(amountPolicy)) {
+    throw invalid(`Unsupported RGB-L1 receive amount policy: ${amountPolicy}`)
+  }
+  if (amountPolicy !== 'Whatever' && !(Number.isSafeInteger(fungibleValue) && fungibleValue! > 0)) {
+    throw invalid(`RGB-L1 receive amount policy ${amountPolicy} requires a positive integer amount`)
+  }
+  if (encryption !== null && !RECEIVE_ENCRYPTIONS.includes(encryption)) {
+    throw invalid(`Unsupported RGB-L1 receive encryption: ${encryption}`)
+  }
+  if (quota !== null && !(Number.isInteger(quota) && quota >= 1 && quota <= MAX_QUOTA)) {
+    throw invalid('RGB-L1 invoice quota must be a positive integer')
+  }
+  return { amountPolicy, encryption, quota }
 }
 
 function toRgbLibAssignment(
