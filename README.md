@@ -280,12 +280,19 @@ surface; `sendPayment` accepts sats invoices only.
 
 ### `kaleidoswap` versions
 
-The engine needs `kaleidoswap` 0.17 or later (peer range `^0.17.0`), for both the
+The engine needs `kaleidoswap` 0.18 or 0.19 (peer range `^0.18.0 || ^0.19.0`), for both the
 BTC ↔ L-BTC chain swaps (`BoltzChainSwap`) and the Arkade Intents venue
 (`kaleidoswap/arkade`) behind Lightning on Arkade. Up to 0.16 the SDK was published
 as `@kaleidorg/swap-sdk`; a host that still registers its module loader under that
 name (or `@kaleidorg/swap-sdk/arkade`) keeps working. Install the `@arkade-os/sdk`
-and `@arkade-os/swap` versions that release declares as peers.
+and `@arkade-os/swap` versions that release declares as peers: 0.19 caps them at
+`@arkade-os/sdk` 0.5.21 and `@arkade-os/swap` 0.1.23, the last releases with the
+Lightning calls the venue uses. The engine's own `@arkade-os/sdk` peer range is
+wider, so a host that uses Arkade Intents has to hold the pin itself.
+
+On `signet`, `BoltzChainSwap` broadcasts through the SDK's default Bitcoin Esplora
+when `bitcoinEsploraUrl` is not set. From 0.19 that default is
+`https://esplora.mutinynet.kaleidoswap.com`.
 
 ## Extending: add a protocol
 

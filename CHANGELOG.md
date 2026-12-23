@@ -7,6 +7,15 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+### Changed
+
+- The optional `kaleidoswap` peer accepts 0.19.x as well as 0.18.x
+  (`^0.18.0 || ^0.19.0`). No engine API changes. For hosts that move to 0.19:
+  its Arkade Intents venue accepts `@arkade-os/sdk` up to 0.5.21 and
+  `@arkade-os/swap` up to 0.1.23, and on `signet` the SDK's default Bitcoin
+  Esplora, which `BoltzChainSwap` broadcasts through when `bitcoinEsploraUrl`
+  is not set, is `https://esplora.mutinynet.kaleidoswap.com`.
+
 ## [1.0.0-beta.117] - 2026-12-22
 
 ### Changed
