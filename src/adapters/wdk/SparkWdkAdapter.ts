@@ -1,17 +1,17 @@
 /**
  * SparkWdkAdapter
  * ---------------
- * Maps the WDK Spark module (@tetherto/wdk-wallet-spark) onto the
- * `IProtocolAdapter` contract — the reference implementation of the "wrap a WDK
- * module behind the contract" pattern (docs/WDK_INTEGRATION_PLAN.md).
+ * Spark on the `IProtocolAdapter` contract, built on `@buildonspark/spark-sdk`
+ * directly. It used to wrap `@tetherto/wdk-wallet-spark`; the class keeps its name
+ * because hosts import it, and its keys (`WDK_COMPAT`, see `lib/spark-identity`)
+ * because existing wallets hold funds on them.
  *
- * Discipline: no WDK/SDK types cross the boundary (WDK objects are held as `any`);
- * the WDK account surface is the primary path; the raw `SparkWallet`
- * (`account._wallet`) is reached ONLY for what WDK does not expose — token send +
- * outbox, token history, L1 deposit claiming, cooperative-exit withdrawal — ported
- * verbatim from the native SparkAdapter. The sub-path avoids a static
- * `@buildonspark/spark-sdk` import: address helpers are lazy-loaded in `connect()`
- * and spark-converters is dynamic-imported on demand.
+ * Each instance owns its wallet, unlike `SparkAdapter`, which shares one per
+ * process. No SDK types cross the boundary. The raw `SparkWallet`
+ * (`account._wallet`) is used for what the account does not cover: token send +
+ * outbox, token history, L1 deposit claiming, cooperative-exit withdrawal. The SDK
+ * is lazy-loaded in `connect()` and spark-converters is dynamic-imported on demand,
+ * so this sub-path stays SDK-free until used.
  */
 
 import { assertSparkTokenInvoiceTerms, sparkInvoiceAmount } from '../../lib/spark-invoice-amount'
@@ -70,6 +70,8 @@ import {
 } from '../../lib/spark-sent-token-records'
 import { signLnMessage, verifyLnMessage } from '../../lib/ln-message-sign'
 import { resolveWalletSeed } from '../../lib/wallet-seed'
+import { assertSparkDerivation, type SparkDerivation } from '../../lib/spark-identity'
+import { openSparkSdkAccount } from '../../lib/spark-sdk-account'
 
 /** Lower-case hex string for a Uint8Array / Buffer / hex string (for identity-key compare). */
 function toHexLower(bytes: any): string {
@@ -106,9 +108,21 @@ export interface SparkAdapterConfig extends BaseProtocolConfig {
   mnemonic: string
   /** BIP-44 account index (default 0). */
   accountIndex?: number
+  /**
+   * Which wallet the secret opens (default `WDK_COMPAT`, this adapter's original
+   * keys). `SPARK_SDK` opens the one `SparkAdapter` does. Persist the choice per
+   * wallet: changing it opens a different wallet and moves no funds.
+   */
+  derivation?: SparkDerivation
+  /**
+   * Hand this wallet to the process-wide `sparkClientManager`, which Flashnet and
+   * bridge code reads (default true). The last wallet handed over wins, so set
+   * false on every wallet but the main one.
+   */
+  shareClient?: boolean
 }
 
-/** Local mirror of the WDK Spark network union (kept here so WDK types never cross the contract). */
+/** Local mirror of the SDK's network union, so SDK types never cross the contract. */
 type SparkNetwork = 'MAINNET' | 'TESTNET' | 'REGTEST' | 'SIGNET' | 'LOCAL'
 
 const SPARK_NETWORK_MAP: Record<string, SparkNetwork> = {
@@ -129,13 +143,13 @@ export class SparkWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter 
   private identityPubKeyHex: string | null = null
 
 
-  /** Lazily-loaded `@buildonspark/spark-sdk` address helpers (kept off the static import graph). */
+  /** Lazily-loaded `@buildonspark/spark-sdk` (kept off the static import graph). */
   private sdk: any = null
 
   /** Maps a created Lightning invoice string → its receive-request id (for status polling). */
   private invoiceRequestIds = new Map<string, string>()
 
-  /** The raw SparkWallet the WDK account wraps — proven surface for token/deposit/withdrawal ops. */
+  /** The raw SparkWallet the account wraps — proven surface for token/deposit/withdrawal ops. */
   private get rawWallet(): any {
     const w = (this.account as any)?._wallet
     if (!w) throw new ProtocolError('Spark wallet unavailable', 'SPARK', 'NOT_CONNECTED')
@@ -148,37 +162,40 @@ export class SparkWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter 
     if (!cfg.mnemonic) {
       throw new ProtocolError('SparkWdkAdapter requires a mnemonic', 'SPARK', 'CONFIG')
     }
+    const derivation = cfg.derivation ?? 'WDK_COMPAT'
+    try {
+      assertSparkDerivation(derivation)
+    } catch (error) {
+      throw new ProtocolError((error as Error).message, 'SPARK', 'CONFIG')
+    }
     await this.releasePreviousConnection()
     this.mnemonic = cfg.mnemonic
     this.network = cfg.network ?? 'mainnet'
     // Injectable loader (RN injects a static require; Node/Vite use the import fallback).
-    // @ts-ignore — declared as a workspace/optional dep; resolved at runtime.
-    const mod = await loadWdkModule('@tetherto/wdk-wallet-spark', () => import('@tetherto/wdk-wallet-spark'))
-    const WalletManagerSpark = mod.default ?? mod
-    // Resolve to seed bytes so nsec/hex-rooted wallets bypass the WDK base's
-    // BIP-39 string validation (which throws "The seed phrase is invalid").
-    this.manager = new WalletManagerSpark(resolveWalletSeed(cfg.mnemonic), {
+    // @ts-ignore — optional peer, resolved at runtime in the consuming app.
+    this.sdk = await loadWdkModule('@buildonspark/spark-sdk', () => import('@buildonspark/spark-sdk'))
+    this.account = await openSparkSdkAccount(this.sdk, {
+      seed: resolveWalletSeed(cfg.mnemonic),
       network: SPARK_NETWORK_MAP[this.network] ?? 'MAINNET',
+      derivation,
+      index: cfg.accountIndex ?? 0,
     })
-    this.account = await this.manager.getAccount(cfg.accountIndex ?? 0)
     try {
       this.identityPubKeyHex = toHexLower(await this.account.getIdentityKey?.()) || null
     } catch {
       this.identityPubKeyHex = null
     }
-    // Lazy-load the SDK address helpers used to classify send destinations. Kept
-    // out of the static import graph so this sub-path stays SDK-free until used.
-    // @ts-ignore — resolved at runtime; a transitive dep of the WDK Spark module.
-    this.sdk = await loadWdkModule('@buildonspark/spark-sdk', () => import('@buildonspark/spark-sdk'))
     // Back the native sparkClientManager singleton with this adapter's SparkWallet,
-    // so host glue reading Spark through it (Flashnet AMM, Orchestra bridge) keeps
-    // working under the WDK backend — no second wallet, no derivation drift. Lazy
-    // imported so spark-client-manager never enters this sub-path's static graph.
-    try {
-      const { sparkClientManager } = await import('../../lib/spark-client-manager')
-      sparkClientManager.adoptExternalWallet((this.account as any)?._wallet, this.network)
-    } catch {
-      /* flashnet/bridge glue is optional — never block connect on it */
+    // so host glue reading Spark through it (Flashnet AMM, Orchestra bridge) uses
+    // the same wallet. Lazy imported so spark-client-manager never enters this
+    // sub-path's static graph.
+    if (cfg.shareClient !== false) {
+      try {
+        const { sparkClientManager } = await import('../../lib/spark-client-manager')
+        sparkClientManager.adoptExternalWallet((this.account as any)?._wallet, this.network)
+      } catch {
+        /* flashnet/bridge glue is optional — never block connect on it */
+      }
     }
     this.connected = true
   }
@@ -404,7 +421,7 @@ export class SparkWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter 
     const timestamp = Date.now()
 
     try {
-      // 1) Lightning send (WDK account). payLightningInvoice only DISPATCHES;
+      // 1) Lightning send. payLightningInvoice only DISPATCHES;
       //    settlement is async on the SSP and can still fail, so poll the send
       //    request to a terminal state for the truth plus NIP-47's preimage.
       if (isBolt11(destination)) {
@@ -481,7 +498,7 @@ export class SparkWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter 
         }
       }
 
-      // 2) Spark address or Spark invoice (WDK account).
+      // 2) Spark address or Spark invoice.
       if (isSparkAddressSafe(destination, this.sdk?.isValidSparkAddress)) {
         const network = this.sdk.getNetworkFromSparkAddress(destination)
         const decoded = this.sdk.decodeSparkAddress(destination, network)
@@ -531,8 +548,7 @@ export class SparkWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter 
         }
       }
 
-      // 3) On-chain BTC withdrawal (cooperative exit) via the raw wallet — the
-      //    WDK withdraw option shape differs; use the proven native path.
+      // 3) On-chain BTC withdrawal (cooperative exit) via the raw wallet.
       const amount = request.amount ?? 0
       const result = await this.withdrawOnchain(destination, amount)
       return {
@@ -588,7 +604,7 @@ export class SparkWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter 
     const shouldFetchBtc = !requestedAsset || requestedAsset === 'BTC'
     const shouldFetchTokens = !requestedAsset || requestedAsset !== 'BTC'
 
-    // BTC transfers via the WDK account — best effort; a failure here must not
+    // BTC transfers via the account — best effort; a failure here must not
     // hide token activity (and especially not the offline send-record fallback).
     let btcTxs: UnifiedTransaction[] = []
     if (shouldFetchBtc) {
