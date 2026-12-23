@@ -13,6 +13,23 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
   wallet as `ArkadeAdapter`; the default, `'WDK_COMPAT'`, is unchanged. The two
   hold separate funds, so persist the choice per wallet and give each its own
   `storage`.
+- `SparkWdkAdapter` takes `derivation`. `'SPARK_SDK'` opens the same wallet as
+  `SparkAdapter`; the default, `'WDK_COMPAT'`, is unchanged.
+- `SparkWdkAdapter` takes `shareClient`. `false` keeps the wallet out of the
+  process-wide `sparkClientManager`, for hosts with more than one Spark wallet.
+
+### Changed
+
+- `SparkWdkAdapter` runs on `@buildonspark/spark-sdk` directly. Existing wallets
+  keep their keys and addresses. Hosts no longer need
+  `@tetherto/wdk-wallet-spark` for this adapter; a loader registered under that
+  name is ignored, so register `@buildonspark/spark-sdk` instead where
+  dynamic `import()` does not work.
+
+### Fixed
+
+- `SparkWdkAdapter` lists the history of wallets in Spark privacy mode, which
+  came back empty.
 
 ## [1.0.0-beta.118] - 2026-12-23
 

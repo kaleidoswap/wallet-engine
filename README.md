@@ -100,7 +100,7 @@ actually load that adapter's subpath.
 
 | You import… | Also install |
 |---|---|
-| `@kaleidoswap/wallet-engine/adapters/wdk` (Spark) | `@tetherto/wdk-wallet-spark` |
+| `@kaleidoswap/wallet-engine/adapters/wdk` (Spark) | `@buildonspark/spark-sdk` |
 | `…/adapters/wdk` (RGB/RLN) | `@kaleidoswap/wdk-wallet-rln` |
 | `…/adapters/wdk/wasm-liquid` | `@kaleidoswap/wdk-wallet-liquid` |
 | `…/adapters/wdk/wasm-rgb` | `@utexo/rgb-lib-wasm` |

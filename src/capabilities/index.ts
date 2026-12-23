@@ -74,7 +74,7 @@ export const PROTOCOL_CAPABILITIES: Record<ProtocolType, ProtocolCapabilities> =
     boarding: false,
     invoiceExpiry: true,
     needsChannelLiquidity: false, // Spark has no LN channels to manage
-    wdkModule: '@tetherto/wdk-wallet-spark',
+    wdkModule: '@buildonspark/spark-sdk',
     maturity: 'beta',
   },
   ARKADE: {

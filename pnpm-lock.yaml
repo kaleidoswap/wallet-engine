@@ -53,9 +53,6 @@ importers:
       '@tetherto/wdk-wallet':
         specifier: 1.0.0-beta.26
         version: 1.0.0-beta.26(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(bare-tcp@2.5.4(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)))
-      '@tetherto/wdk-wallet-spark':
-        specifier: ^1.0.0-beta.31
-        version: 1.0.0-beta.31(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-events@2.9.2(bare-abort-controller@1.1.2))(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(bare-tcp@2.5.4(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)))(bare-url@2.5.2)(react-native@0.81.5(@babel/core@7.29.7)(react@19.3.1))(react@19.3.1)(ws@8.21.3)
       '@utexo/rgb-lib-wasm':
         specifier: npm:@kaleidoswap/rgb-lib-wasm@1.0.0-ks.21
         version: '@kaleidoswap/rgb-lib-wasm@1.0.0-ks.21'
@@ -320,28 +317,6 @@ packages:
 
   '@bufbuild/protobuf@2.14.0':
     resolution: {integrity: sha512-C3UGsiCwSprE2NKIIFA3hCDlpXTMCAXRZuEVp88L1GY36Y41+rYL5fryE+nOFhp4p4JPQvdV8PQ4DWgHgeTE+w==}
-
-  '@buildonspark/bare@0.0.78':
-    resolution: {integrity: sha512-65Aad4ayogpUNLHtsOiUDE+Ki7syDpYj011BiTl9gyKxUNM5g6OOPWRBrbOz4CZCR9sa/Tb9jTQMQbV9L+gjPA==}
-    engines: {node: '>=18.0.0'}
-
-  '@buildonspark/spark-frost-bare-addon@0.0.12':
-    resolution: {integrity: sha512-THvSzwgR0vNFUe0FpMkjijFJ8aN7OWZ74RtO52fq6iQdv6eYugURO1yaMH2pBgH0njNbzMMfH1d8qJ8p99PIXA==}
-
-  '@buildonspark/spark-sdk@0.10.0':
-    resolution: {integrity: sha512-itJcJNCGeKvT5sw+mbI93tENxxAEptjQVsUHKsu/7bGx7klAMsL0HSM543ZZBZhH5OdoIIy/vUwezvHX1FPqOg==}
-    engines: {node: '>=18.0.0'}
-    peerDependencies:
-      react: '>=18.2.0'
-      react-native: '>=0.71.0'
-      react-native-get-random-values: '>=1.11.0'
-    peerDependenciesMeta:
-      react:
-        optional: true
-      react-native:
-        optional: true
-      react-native-get-random-values:
-        optional: true
 
   '@buildonspark/spark-sdk@0.15.0':
     resolution: {integrity: sha512-pzvax8+z34w/v1GNSEbXf905EZeSwpAvD8iREvpDWrFHEowZzV3S3S8G4h8GI+9+OAnVGg9M55ikDzr3G8v1Dw==}
@@ -654,10 +629,6 @@ packages:
     resolution: {integrity: sha512-XlOlEbQcE9fmuXxrVTXCTlG2nlRXa9Rj3rr5Ue/+tX+nmkgbX720YHh0VR3hBF9xDvwnb8D2shVGOwNx+ulArw==}
     engines: {node: '>= 20.19.0'}
 
-  '@noble/hashes@2.2.0':
-    resolution: {integrity: sha512-IYqDGiTXab6FniAgnSdZwgWbomxpy9FtYvLKs7wCUs2a8RkITG+DFGO1DM9cr+E3/RgADRpFjrKVaJ1z6sjtEg==}
-    engines: {node: '>= 20.19.0'}
-
   '@noble/hashes@2.4.0':
     resolution: {integrity: sha512-X5XaVWZIBCT7HHZGm5I7ZQXDwLG+bGXuSrMQAW+7Zvl87h1kmc1ZB1VSRJcpUfoUrGQp4Fkoxm5kZ+Ms+aW+eA==}
     engines: {node: '>= 20.19.0'}
@@ -904,12 +875,6 @@ packages:
 
   '@sinonjs/fake-timers@10.3.0':
     resolution: {integrity: sha512-V4BG07kuYSUkTCSBHG8G8TNhM+F19jXFWnQtzj+we8DrkpSBCee9Z3Ms8yiGer/dlmhe35/Xdgyo3/0rQKg7YA==}
-
-  '@tetherto/wdk-wallet-spark@1.0.0-beta.31':
-    resolution: {integrity: sha512-XOKBmYocVm3UMtL++nkk9xyo75su/ZHUkszuPKLlirhXN9hZGmGmBdI4C7cxApDxv+a8UGVQ3bEmhNyEAvVQJQ==}
-
-  '@tetherto/wdk-wallet@1.0.0-beta.17':
-    resolution: {integrity: sha512-xar2qggQJEcqtzlBvZDUzg0gtq3CwDtFzbCtFLqKTg2sjFEt8o2Grbl9r/BchEiulMhlYIX4drgLZ+Yf1rR9qw==}
 
   '@tetherto/wdk-wallet@1.0.0-beta.26':
     resolution: {integrity: sha512-J2kQNvZJ39TnpOdPWOIqY06LS8tWvZGceSHiQb00ovVaoNAQ2QJuuLQq4j09XR3dxDedpot/0r0rXRdRHJsyOw==}
@@ -1761,9 +1726,6 @@ packages:
     resolution: {integrity: sha512-2sJGJTaXIIaR1w4iJSNoN0hnMY7Gpc/n8D4qSCJw8QqFWXf7cuAgnEHxBpweaVcPevC2l3KpjYCx3NypQQgaJg==}
     engines: {node: '>= 0.8', npm: 1.2.8000 || >= 1.4.16}
 
-  detect-europe-js@0.1.2:
-    resolution: {integrity: sha512-lgdERlL3u0aUdHocoouzT10d9I89VVhk0qNRmll7mXdGfJT1/wqZ2ZLA4oJAjeACPY5fT1wsbq2AT+GkuInsow==}
-
   detect-libc@2.1.2:
     resolution: {integrity: sha512-Btj2BOOO83o3WyH59e8MgXsxEQVcarkUOpEYrubB0urwnN10yQ364rsiByU11nZlqWYZm05i/of7io4mzihBtQ==}
     engines: {node: '>=8'}
@@ -1975,9 +1937,6 @@ packages:
   is-number@7.0.0:
     resolution: {integrity: sha512-41Cifkg6e8TylSpdtTpeLVMqvSBEVzTttHvERD741+pnZ8ANv0004MRL43QKPDlK9cGvNp6NZWZUBlbGXYxxng==}
     engines: {node: '>=0.12.0'}
-
-  is-standalone-pwa@0.1.1:
-    resolution: {integrity: sha512-9Cbovsa52vNQCjdXOzeQq5CnCbAcRk05aU62K20WO372NrTv0NxibLFCK6lQ4/iZEFdEA3p3t2VNOn8AJ53F5g==}
 
   is-wsl@2.2.0:
     resolution: {integrity: sha512-fKzAra0rGJUUBwGBgNkHZuToZcn+TtXHpeCgmkMJMMYx1sQDYaCSyjJBSCa2nH1DGm7s3n1oBnohoVTBaN7Lww==}
@@ -2523,18 +2482,6 @@ packages:
     resolution: {integrity: sha512-g9Q1haeby36OSStwb4ntCGGGaKsaVSjQ68fBxoQcutl5fS1vuY18H3wSt3jFyFtrkx+Kz0V1G85A4MyAdDMi2Q==}
     engines: {node: '>=8'}
 
-  sodium-native@5.1.0:
-    resolution: {integrity: sha512-3RxgyWyJlhTsABPnJVpCI5CoTDANZTqqFrEPqr+kjfnRaBihpVtMUE3yTF40ukdoB1APXeoBNKF3MzZAIHg39g==}
-    engines: {bare: '>=1.16.0'}
-
-  sodium-universal@5.0.1:
-    resolution: {integrity: sha512-rv+aH+tnKB5H0MAc2UadHShLMslpJsc4wjdnHRtiSIEYpOetCgu8MS4ExQRia+GL/MK3uuCyZPeEsi+J3h+Q+Q==}
-    peerDependencies:
-      sodium-javascript: ~0.8.0
-    peerDependenciesMeta:
-      sodium-javascript:
-        optional: true
-
   source-map-js@1.2.1:
     resolution: {integrity: sha512-UXWMKhLOwVKb728IUtQPXxfYU+usdybtUrK/8uGE8CQMvrhOpwvzDBwj0QhSL7MQc7vIsISBG8VQ8+IDQxpfQA==}
     engines: {node: '>=0.10.0'}
@@ -2657,13 +2604,6 @@ packages:
   typescript@7.1.2:
     resolution: {integrity: sha512-cdQgy9zeZD9/O33DgeCRmRCC2Krndfwy28I/iE3smiIe94nXIxVHOHTWDa/uVFOXVjsUlc6IWAgtn7cGAVIEog==}
     engines: {node: '>=16.20.0'}
-    hasBin: true
-
-  ua-is-frozen@0.1.2:
-    resolution: {integrity: sha512-RwKDW2p3iyWn4UbaxpP2+VxwqXh0jpvdxsYpZ5j/MLLiQOfbsV5shpgQiw93+KMYQPcteeMQ289MaAFzs3G9pw==}
-
-  ua-parser-js@2.0.10:
-    resolution: {integrity: sha512-t+3Ktbq0Ies2vaSezfOaWiolH4OigQIO1dk+1xDpOydB1COVPocVYOrEV5rqZ0kFY9XYG1v9LutCyMgYBpABcw==}
     hasBin: true
 
   udx-native@1.21.1:
@@ -2810,9 +2750,6 @@ packages:
 
   whatwg-fetch@3.6.20:
     resolution: {integrity: sha512-EqhiFU6daOA8kpjOWTL0olhVOF3i7OrFzSYiGsEMB8GcXS+RrzauAERX65xMeNWVqxA6HXH2m69Z9LaKKdisfg==}
-
-  which-runtime@1.4.0:
-    resolution: {integrity: sha512-0ugbP4CJW4e2D20jvEcC4973dCgIaHI4Rw1PT+26U9zEve7FyYdWAIwUnoeOYvoCfn+wXHoHTKb1KhkYlb60Pw==}
 
   why-is-node-running@3.2.1:
     resolution: {integrity: sha512-Tb2FUhB4vUsGQlfSquQLYkApkuPAFQXGFzxWKHHumVz2dK+X1RUm/HnID4+TfIGYJ1kTcwOaCk/buYCEJr6YjQ==}
@@ -3134,66 +3071,6 @@ snapshots:
 
   '@bufbuild/protobuf@2.14.0': {}
 
-  '@buildonspark/bare@0.0.78(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-events@2.9.2(bare-abort-controller@1.1.2))(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(bare-tcp@2.5.4(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)))(react-native@0.81.5(@babel/core@7.29.7)(react@19.3.1))(react@19.3.1)(ws@8.21.3)':
-    dependencies:
-      '@buildonspark/spark-frost-bare-addon': 0.0.12
-      '@buildonspark/spark-sdk': 0.10.0(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-events@2.9.2(bare-abort-controller@1.1.2))(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(react-native@0.81.5(@babel/core@7.29.7)(react@19.3.1))(react@19.3.1)(ws@8.21.3)
-      bare-node-runtime: 1.5.4(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(bare-tcp@2.5.4(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)))
-    transitivePeerDependencies:
-      - bare-abort-controller
-      - bare-buffer
-      - bare-directory
-      - bare-events
-      - bare-pipe
-      - bare-tcp
-      - bufferutil
-      - react
-      - react-native
-      - react-native-b4a
-      - react-native-get-random-values
-      - utf-8-validate
-      - ws
-
-  '@buildonspark/spark-frost-bare-addon@0.0.12': {}
-
-  '@buildonspark/spark-sdk@0.10.0(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-events@2.9.2(bare-abort-controller@1.1.2))(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(react-native@0.81.5(@babel/core@7.29.7)(react@19.3.1))(react@19.3.1)(ws@8.21.3)':
-    dependencies:
-      '@bufbuild/protobuf': 2.14.0
-      '@lightsparkdev/core': 1.5.2
-      '@noble/curves': 1.9.7
-      '@noble/hashes': 1.8.0
-      '@scure/base': 1.2.6
-      '@scure/bip32': 1.7.0
-      '@scure/bip39': 1.6.0
-      '@scure/btc-signer': 1.8.1
-      abort-controller-x: 0.4.3
-      abortcontroller-polyfill: 1.7.8
-      async-mutex: 0.5.0
-      bare-crypto: 1.15.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-events@2.9.2(bare-abort-controller@1.1.2))
-      bare-fetch: 3.2.0(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-events@2.9.2(bare-abort-controller@1.1.2))(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))
-      buffer: 6.0.3
-      eventemitter3: 5.0.4
-      js-base64: 3.9.3
-      light-bolt11-decoder: 3.2.0
-      nice-grpc: 2.1.17
-      nice-grpc-client-middleware-retry: 3.1.16
-      nice-grpc-common: 2.0.4
-      nice-grpc-web: 3.3.11(ws@8.21.3)
-      ua-parser-js: 2.0.10
-      uuidv7: 1.2.1
-    optionalDependencies:
-      react: 19.3.1
-      react-native: 0.81.5(@babel/core@7.29.7)(react@19.3.1)
-    transitivePeerDependencies:
-      - bare-abort-controller
-      - bare-buffer
-      - bare-events
-      - bare-pipe
-      - bufferutil
-      - react-native-b4a
-      - utf-8-validate
-      - ws
-
   '@buildonspark/spark-sdk@0.15.0(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-events@2.9.2(bare-abort-controller@1.1.2))(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(react-native@0.81.5(@babel/core@7.29.7)(react@19.3.1))(react@19.3.1)(ws@8.21.3)':
     dependencies:
       '@bufbuild/protobuf': 2.14.0
@@ -3488,8 +3365,6 @@ snapshots:
 
   '@noble/hashes@2.0.1': {}
 
-  '@noble/hashes@2.2.0': {}
-
   '@noble/hashes@2.4.0': {}
 
   '@noble/secp256k1@3.0.0': {}
@@ -3701,45 +3576,6 @@ snapshots:
   '@sinonjs/fake-timers@10.3.0':
     dependencies:
       '@sinonjs/commons': 3.0.1
-
-  '@tetherto/wdk-wallet-spark@1.0.0-beta.31(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-events@2.9.2(bare-abort-controller@1.1.2))(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(bare-tcp@2.5.4(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)))(bare-url@2.5.2)(react-native@0.81.5(@babel/core@7.29.7)(react@19.3.1))(react@19.3.1)(ws@8.21.3)':
-    dependencies:
-      '@buildonspark/bare': 0.0.78(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-events@2.9.2(bare-abort-controller@1.1.2))(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(bare-tcp@2.5.4(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)))(react-native@0.81.5(@babel/core@7.29.7)(react@19.3.1))(react@19.3.1)(ws@8.21.3)
-      '@buildonspark/spark-sdk': 0.10.0(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-events@2.9.2(bare-abort-controller@1.1.2))(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(react-native@0.81.5(@babel/core@7.29.7)(react@19.3.1))(react@19.3.1)(ws@8.21.3)
-      '@noble/curves': 1.9.7
-      '@noble/hashes': 2.2.0
-      '@scure/bip32': 1.7.0
-      '@tetherto/wdk-wallet': 1.0.0-beta.17(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(bare-tcp@2.5.4(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)))
-      bare-node-runtime: 1.5.4(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(bare-tcp@2.5.4(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)))
-      bip39: 3.1.0
-      sodium-universal: 5.0.1(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-events@2.9.2(bare-abort-controller@1.1.2))(bare-url@2.5.2)
-      uuidv7: 1.2.1
-    transitivePeerDependencies:
-      - bare-abort-controller
-      - bare-buffer
-      - bare-directory
-      - bare-events
-      - bare-pipe
-      - bare-tcp
-      - bare-url
-      - bufferutil
-      - react
-      - react-native
-      - react-native-b4a
-      - react-native-get-random-values
-      - sodium-javascript
-      - utf-8-validate
-      - ws
-
-  '@tetherto/wdk-wallet@1.0.0-beta.17(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(bare-tcp@2.5.4(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)))':
-    dependencies:
-      bare-node-runtime: 1.5.4(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(bare-tcp@2.5.4(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)))
-      bip39: 3.1.0
-    transitivePeerDependencies:
-      - bare-directory
-      - bare-pipe
-      - bare-tcp
-      - react-native-b4a
 
   '@tetherto/wdk-wallet@1.0.0-beta.26(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0))(bare-tcp@2.5.4(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-pipe@4.2.3(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)))':
     dependencies:
@@ -4783,8 +4619,6 @@ snapshots:
 
   destroy@1.2.0: {}
 
-  detect-europe-js@0.1.2: {}
-
   detect-libc@2.1.2: {}
 
   ee-first@1.1.1: {}
@@ -4982,8 +4816,6 @@ snapshots:
   is-fullwidth-code-point@3.0.0: {}
 
   is-number@7.0.0: {}
-
-  is-standalone-pwa@0.1.1: {}
 
   is-wsl@2.2.0:
     dependencies:
@@ -5688,28 +5520,6 @@ snapshots:
 
   slash@3.0.0: {}
 
-  sodium-native@5.1.0(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-events@2.9.2(bare-abort-controller@1.1.2))(bare-url@2.5.2):
-    dependencies:
-      bare-assert: 1.2.0(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-events@2.9.2(bare-abort-controller@1.1.2))
-      require-addon: 1.2.0(bare-url@2.5.2)
-      which-runtime: 1.4.0
-    transitivePeerDependencies:
-      - bare-abort-controller
-      - bare-buffer
-      - bare-events
-      - bare-url
-      - react-native-b4a
-
-  sodium-universal@5.0.1(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-events@2.9.2(bare-abort-controller@1.1.2))(bare-url@2.5.2):
-    dependencies:
-      sodium-native: 5.1.0(bare-abort-controller@1.1.2)(bare-buffer@3.7.0)(bare-events@2.9.2(bare-abort-controller@1.1.2))(bare-url@2.5.2)
-    transitivePeerDependencies:
-      - bare-abort-controller
-      - bare-buffer
-      - bare-events
-      - bare-url
-      - react-native-b4a
-
   source-map-js@1.2.1: {}
 
   source-map-support@0.5.21:
@@ -5849,14 +5659,6 @@ snapshots:
       '@typescript/typescript-win32-arm64': 7.1.2
       '@typescript/typescript-win32-x64': 7.1.2
 
-  ua-is-frozen@0.1.2: {}
-
-  ua-parser-js@2.0.10:
-    dependencies:
-      detect-europe-js: 0.1.2
-      is-standalone-pwa: 0.1.1
-      ua-is-frozen: 0.1.2
-
   udx-native@1.21.1(bare-abort-controller@1.1.2)(bare-url@2.5.2):
     dependencies:
       b4a: 1.8.1
@@ -5941,8 +5743,6 @@ snapshots:
       makeerror: 1.0.12
 
   whatwg-fetch@3.6.20: {}
-
-  which-runtime@1.4.0: {}
 
   why-is-node-running@3.2.1: {}
 

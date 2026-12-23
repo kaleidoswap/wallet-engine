@@ -16,7 +16,7 @@ const registry = new Map<string, WdkModuleLoader>()
 /** Set once every host registration is done; later writes are refused. */
 let sealed = false
 
-/** Host registers how to load a WDK package (e.g. `() => require('@tetherto/wdk-wallet-spark')`). */
+/** Host registers how to load a WDK package (e.g. `() => require('@arkade-os/sdk')`). */
 export function registerWdkModule(pkgName: string, loader: WdkModuleLoader): void {
   if (sealed) {
     throw new Error(
