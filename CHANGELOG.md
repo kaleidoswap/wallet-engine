@@ -7,6 +7,12 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+### Added
+
+- RGB-L1: `RgbLibWasmAdapter.createRgbInvoice` takes `quota`,
+  `receiveAmountPolicy` and `encryption`. Invalid values are refused, and
+  `Exact` / `AtLeast` need a positive amount. Defaults are unchanged.
+
 ## [1.0.0-beta.117] - 2026-12-22
 
 ### Changed
