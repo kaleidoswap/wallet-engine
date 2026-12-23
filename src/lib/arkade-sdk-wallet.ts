@@ -8,6 +8,7 @@
  */
 
 import { ensureEventSource } from './arkade-eventsource'
+import { ProtocolError } from '../types/base'
 import { deriveArkadeIdentityKey, type ArkadeDerivation } from './arkade-identity'
 import {
   NON_PERSISTENT_STORAGE_REASON,
@@ -29,7 +30,7 @@ export interface ArkadeWalletSdk extends ArkadeStorageSdk {
     url?: string,
     opts?: { pollingInterval?: number; forcePolling?: boolean },
   ) => unknown
-  RestDelegatorProvider?: new (url: string) => unknown
+  RestDelegateProvider?: new (url: string) => unknown
 }
 
 export interface ArkadeSdkWalletOptions {
@@ -137,11 +138,19 @@ export async function createArkadeSdkWallet(
     })
   }
 
-  // On by default once configured; not delegating means funds expiring.
-  // `delegateProvider` is canonical, `delegatorProvider` its deprecated alias.
+  // On by default once configured; not delegating means funds expiring. It also
+  // changes the wallet's address, so an SDK without the provider is an error:
+  // connecting anyway would hide the balance held at the delegate address.
   const delegationEnabled = Boolean(options.delegatorUrl) && options.delegationEnabled !== false
-  if (delegationEnabled && options.delegatorUrl && sdk.RestDelegatorProvider) {
-    config.delegateProvider = new sdk.RestDelegatorProvider(options.delegatorUrl)
+  if (delegationEnabled && options.delegatorUrl) {
+    if (!sdk.RestDelegateProvider) {
+      throw new ProtocolError(
+        'Arkade delegation is configured but the installed @arkade-os/sdk exports no RestDelegateProvider',
+        'ARKADE',
+        'CONFIG',
+      )
+    }
+    config.delegateProvider = new sdk.RestDelegateProvider(options.delegatorUrl)
   }
 
   const wallet = await sdk.Wallet.create(config)

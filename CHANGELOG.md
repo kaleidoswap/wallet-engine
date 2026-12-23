@@ -22,6 +22,13 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
   Esplora, which `BoltzChainSwap` broadcasts through when `bitcoinEsploraUrl`
   is not set, is `https://esplora.mutinynet.kaleidoswap.com`.
 
+### Fixed
+
+- `ArkadeWdkAdapter` delegates again when `delegatorUrl` is set. Since the move
+  to `@arkade-os/sdk` 0.5 it skipped the delegator, connected with the
+  non-delegate address and left out the balance at the delegate one. Connecting
+  now fails when delegation is configured and the SDK cannot provide it.
+
 ## [1.0.0-beta.117] - 2026-12-22
 
 ### Changed
