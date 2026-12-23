@@ -2,9 +2,8 @@
  * Build an Arkade wallet on `@arkade-os/sdk` directly.
  *
  * `@arkade-os/wdk` hard-pinned the SDK at 0.4.35, which held this path behind
- * per-connection `EventSource` injection and the fixes since. Identities derive
- * `WDK_COMPAT` (see `arkade-identity`), so existing wallets keep their
- * addresses — verified byte-identical against the live wallets.
+ * per-connection `EventSource` injection and the fixes since. The caller names
+ * the identity derivation (see `arkade-identity`): it decides which wallet opens.
  */
 
 import { ensureEventSource } from './arkade-eventsource'
@@ -38,7 +37,7 @@ export interface ArkadeSdkWalletOptions {
   secret: string
   network?: string
   accountIndex?: number
-  derivation?: ArkadeDerivation
+  derivation: ArkadeDerivation
   arkServerUrl?: string
   esploraUrl?: string
   indexerUrl?: string
@@ -97,6 +96,7 @@ export function flattenArkadeConfig(cfg: Record<string, any>): Record<string, an
     delegatorUrl: pick('delegatorUrl'),
     delegationEnabled: pick('delegationEnabled'),
     storage: pick('storage'),
+    derivation: pick('derivation'),
     intents: pick('intents'),
     eventSource: pick('eventSource'),
   }
@@ -113,7 +113,7 @@ export async function createArkadeSdkWallet(
   if (options.eventSource) ensureEventSource(options.eventSource)
 
   const identityKey = deriveArkadeIdentityKey(options.secret, {
-    derivation: options.derivation ?? 'WDK_COMPAT',
+    derivation: options.derivation,
     network: options.network,
     index: options.accountIndex ?? 0,
   })

@@ -7,6 +7,13 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+### Added
+
+- `ArkadeWdkAdapter` takes `derivation`. `'BIP86_HARDENED'` opens the same
+  wallet as `ArkadeAdapter`; the default, `'WDK_COMPAT'`, is unchanged. The two
+  hold separate funds, so persist the choice per wallet and give each its own
+  `storage`.
+
 ## [1.0.0-beta.118] - 2026-12-23
 
 ### Added

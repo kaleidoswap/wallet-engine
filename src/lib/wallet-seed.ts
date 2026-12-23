@@ -13,8 +13,7 @@
  *  - otherwise     → a BIP-39 mnemonic → 64-byte PBKDF2 seed
  *
  * PARITY: the Spark path reproduces the native addresses for all three forms.
- * Arkade derives HD keys from the seed, so BIP-39 wallets match the native BIP-86
- * derivation but an nsec/hex-rooted Arkade wallet will not.
+ * Arkade has two derivations that open different wallets; see `arkade-identity`.
  */
 
 import { bech32 } from '@scure/base'

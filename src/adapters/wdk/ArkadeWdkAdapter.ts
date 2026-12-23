@@ -15,9 +15,10 @@
  * is a migration they would have to make for no behavioural gain. The `wdk`
  * path in this directory is likewise where consumers already point.
  *
- * Identities derive `WDK_COMPAT` (see `lib/arkade-identity`), so every wallet
- * this adapter created before the move keeps its addresses. That equivalence is
- * verified byte-for-byte against live wallets; it is what made the move safe.
+ * Identities derive `WDK_COMPAT` unless the config names another derivation (see
+ * `lib/arkade-identity`), so every wallet this adapter created before the move
+ * keeps its addresses. That equivalence is verified byte-for-byte against live
+ * wallets; it is what made the move safe.
  *
  * No `@arkade-os` type crosses the contract, and the SDK is lazy-loaded in
  * `connect()` so this sub-path stays SDK-free until used.
@@ -48,6 +49,7 @@ import { PROTOCOL_OPERATIONS, ARKADE_LIGHTNING_OPERATIONS } from '../../capabili
 import { loadWdkModule } from './moduleLoader'
 import { ensureEventSource, EVENT_SOURCE_MISSING_REASON } from '../../lib/arkade-eventsource'
 import { createArkadeSdkWallet, flattenArkadeConfig } from '../../lib/arkade-sdk-wallet'
+import { assertArkadeDerivation, type ArkadeDerivation } from '../../lib/arkade-identity'
 import { NON_PERSISTENT_STORAGE_REASON } from '../../lib/arkade-storage'
 import { runArkadeVtxoLifecycle } from '../../lib/arkade-vtxo-lifecycle'
 import { decodeBolt11, isBolt11 } from '../../lib/bolt11'
@@ -103,6 +105,13 @@ export interface ArkadeAdapterConfig extends BaseProtocolConfig {
   mnemonic: string
   /** BIP-44 account index (default 0). */
   accountIndex?: number
+  /**
+   * Which wallet the mnemonic opens (default `WDK_COMPAT`, this adapter's
+   * original keys). `BIP86_HARDENED` opens the one `ArkadeAdapter` does. Persist
+   * the choice per wallet and give each derivation its own `storage`: changing it
+   * opens a different wallet and moves no funds.
+   */
+  derivation?: ArkadeDerivation
   /** Arkade wallet config (ark server URL, indexer URL, …) passed through to the module. */
   arkadeConfig?: Record<string, any>
 }
@@ -207,6 +216,12 @@ export class ArkadeWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter
       storage?: { walletRepository: unknown; contractRepository: unknown }
     }
     if (!cfg.mnemonic) throw new ProtocolError('ArkadeWdkAdapter requires a mnemonic', 'ARKADE', 'CONFIG')
+    const derivation = flattenArkadeConfig(cfg as Record<string, any>).derivation ?? 'WDK_COMPAT'
+    try {
+      assertArkadeDerivation(derivation)
+    } catch (error) {
+      throw new ProtocolError((error as Error).message, 'ARKADE', 'CONFIG')
+    }
     await this.releasePreviousConnection()
     this.mnemonic = cfg.mnemonic
     this.network = cfg.network ?? 'mainnet'
@@ -227,10 +242,7 @@ export class ArkadeWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter
       secret: cfg.mnemonic,
       network: this.network,
       accountIndex: cfg.accountIndex ?? 0,
-      // The derivation `@arkade-os/wdk` used, so every wallet this adapter ever
-      // created keeps its addresses. Verified byte-identical; see
-      // `lib/arkade-identity`, and never change it without reading that file.
-      derivation: 'WDK_COMPAT',
+      derivation,
       arkServerUrl,
       esploraUrl,
       indexerUrl: flat.indexerUrl as string | undefined,
