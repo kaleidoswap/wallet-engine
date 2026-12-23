@@ -18,6 +18,7 @@ export { RlnWdkAdapter, type RlnAdapterConfig } from './RlnWdkAdapter'
 export { RgbLibWdkAdapter, type RgbLibAdapterConfig } from './RgbLibWdkAdapter'
 export { RgbLibWasmAdapter, type RgbLibWasmAdapterConfig } from './RgbLibWasmAdapter'
 export { ArkadeWdkAdapter, type ArkadeAdapterConfig } from './ArkadeWdkAdapter'
+export type { ArkadeDerivation } from '../../lib/arkade-identity'
 export { createWdkRegistry, type WdkRegistryOptions } from '../../registry/createWdkRegistry'
 export {
   registerWdkModule,

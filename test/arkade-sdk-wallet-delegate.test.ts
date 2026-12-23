@@ -11,7 +11,7 @@ function setup(overrides: Record<string, unknown> = {}) {
   const create = vi.fn(async (_config: Record<string, unknown>) => ({}))
   const sdk = { ...arkSdk, Wallet: { create }, ...overrides } as unknown as ArkadeWalletSdk
   const connect = (options: { delegatorUrl?: string; delegationEnabled?: boolean }) =>
-    createArkadeSdkWallet(sdk, { secret: MNEMONIC, network: 'signet', arkServerUrl: 'https://ark.example', ...options })
+    createArkadeSdkWallet(sdk, { secret: MNEMONIC, derivation: 'WDK_COMPAT', network: 'signet', arkServerUrl: 'https://ark.example', ...options })
   return { create, connect }
 }
 
