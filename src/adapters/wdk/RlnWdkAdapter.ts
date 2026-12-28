@@ -17,11 +17,13 @@ import {
   TransactionFilter,
   TransactionStatus,
   ProtocolError,
+  CapabilityError,
 } from '../../types/base'
 import { getCapabilities } from '../../capabilities'
 import { PROTOCOL_OPERATIONS } from '../../capabilities/operations'
 import { loadWdkModule } from './moduleLoader'
 import { decodeBolt11, decodeBolt11Invoice, isBolt11 } from '../../lib/bolt11'
+import { resolveInvoiceAssetTerms } from '../../lib/invoice-asset-terms'
 import { assertSafeToSign } from '../../lib/ln-message-sign'
 import { mapRgbStatus, rgbBtcAsset, rgbNiaAsset, rgbAssetBalance, rgbListedAssets, rgbListedAsset, RLN_PROFILE } from './RgbCore'
 import { BaseWdkAdapter, type ConnectionAttempt } from './BaseWdkAdapter'
@@ -308,9 +310,8 @@ export class RlnWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter {
   // --- Send ---------------------------------------------------------------
   async sendPayment(request: PaymentRequest): Promise<PaymentResult> {
     this.assertConnected()
-    const req = request as PaymentRequest & {
-      asset_id?: string
-      asset_amount?: number
+    if (request.maxFeeSats !== undefined) {
+      throw new CapabilityError('RGB Lightning payments do not take a routing-fee limit', 'RGB_LN')
     }
     const invoice = request.invoice.trim()
     const decoded = decodeBolt11(invoice)
@@ -321,8 +322,7 @@ export class RlnWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter {
     if (request.amount != null && request.amount > 0 && decoded.amountMsat == null) {
       body.amt_msat = request.amount * 1000
     }
-    if (req.asset_id) body.asset_id = req.asset_id
-    if (req.asset_amount != null) body.asset_amount = req.asset_amount
+    Object.assign(body, await resolveInvoiceAssetTerms(request, () => this.decodeInvoice(invoice)))
     const r: any = await this.node.sendPayment(body)
     return {
       paymentHash: r?.payment_hash ?? '',

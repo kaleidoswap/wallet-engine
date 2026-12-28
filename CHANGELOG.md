@@ -38,6 +38,14 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 - `BarkAdapter` reports an Ark payment as `pending` after submission, confirms a
   Lightning payment only with a matching preimage, checks a new invoice against
   the requested amount, and refuses `feeRate` on `sendBtcOnchain`.
+- **Behaviour change:** `RgbAdapter` and `RlnWdkAdapter` refuse `maxFeeSats`,
+  which the node cannot apply. Both take the asset terms of a payment in either
+  spelling and refuse terms the invoice contradicts.
+- A swap quote is bound to `toAmount` when the request names one, and may name
+  only that. Swap records carry their `maker`; a status lookup at another maker
+  is refused (`SWAP_MAKER_MISMATCH`), and a finished swap stays finished.
+- `RgbAdapter.getConnectionInfo` reports the node's network when the host
+  configured none.
 
 ### Fixed
 

@@ -9,6 +9,8 @@ export interface RequestedSwapTerms {
   fromAsset: string
   toAsset: string
   fromAmount?: unknown
+  /** Set to fix the output instead of, or as well as, the input. */
+  toAmount?: unknown
 }
 
 export interface ReturnedSwapTerms {
@@ -92,27 +94,40 @@ export function validateSwapQuoteTerms(
     )
   }
 
-  const requestedAmount = toPositiveBaseUnits(requested.fromAmount, 'requested.fromAmount')
+  if (requested.fromAmount == null && requested.toAmount == null) {
+    throw new ProtocolError('A swap quote needs a from or a to amount', 'RGB_LN', 'BAD_AMOUNT')
+  }
   const returnedAmount = toPositiveBaseUnits(returned.fromAmount, 'quote.fromAmount')
   const toAmount = toPositiveBaseUnits(returned.toAmount, 'quote.toAmount')
   const toleranceBps = quoteTolerance(maxQuoteSlippageBps)
-  const difference = BigInt(Math.abs(returnedAmount - requestedAmount))
-  const divergenceNumerator = difference * 10_000n
-  const outsideTolerance =
-    divergenceNumerator > BigInt(requestedAmount) * BigInt(toleranceBps)
-
-  if (outsideTolerance) {
-    throw new ProtocolError(
-      'Maker quote from-leg diverges beyond the configured tolerance',
-      'RGB_LN',
-      'QUOTE_AMOUNT_DIVERGENCE',
-      {
-        requested: requestedAmount,
-        returned: returnedAmount,
-        toleranceBps,
-        divergenceBps: Number(divergenceNumerator) / requestedAmount,
-      },
-    )
+  if (requested.fromAmount != null) {
+    const requestedAmount = toPositiveBaseUnits(requested.fromAmount, 'requested.fromAmount')
+    const difference = BigInt(Math.abs(returnedAmount - requestedAmount))
+    const divergenceNumerator = difference * 10_000n
+    if (divergenceNumerator > BigInt(requestedAmount) * BigInt(toleranceBps)) {
+      throw new ProtocolError(
+        'Maker quote from-leg diverges beyond the configured tolerance',
+        'RGB_LN',
+        'QUOTE_AMOUNT_DIVERGENCE',
+        {
+          requested: requestedAmount,
+          returned: returnedAmount,
+          toleranceBps,
+          divergenceBps: Number(divergenceNumerator) / requestedAmount,
+        },
+      )
+    }
+  }
+  if (requested.toAmount != null) {
+    const requestedTo = toPositiveBaseUnits(requested.toAmount, 'requested.toAmount')
+    if (toAmount !== requestedTo) {
+      throw new ProtocolError(
+        'Maker quote to-leg does not match the requested amount',
+        'RGB_LN',
+        'QUOTE_AMOUNT_DIVERGENCE',
+        { requested: requestedTo, returned: toAmount },
+      )
+    }
   }
 
   return {

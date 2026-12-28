@@ -4,7 +4,7 @@ import { RlnWdkAdapter } from '../src/adapters/wdk/RlnWdkAdapter'
 const BOLT11 =
   'lnbc1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqdpl2pkx2ctnv5sxxmmwwd5kgetjypeh2ursdae8g6twvus8g6rfwvs8qun0dfjkxaq9qrsgq357wnc5r2ueh7ck6q93dj32dlqnls087fxdwk8qakdyafkq3yap9us6v52vjjsrvywa6rt52cm9r9zqt8r2t7mlcwspyetp5h2tztugp9lfyql'
 
-function connectedRln() {
+function connectedRln(encoded: { asset_id?: string; asset_amount?: number } = {}) {
   const calls: Record<string, any[]> = {}
   const record = (name: string) => async (body: any) => {
     ;(calls[name] ??= []).push(body)
@@ -18,6 +18,7 @@ function connectedRln() {
     connected: true,
     account: {
       getAddress: async () => 'bcrt1qbtconchain',
+      decodeLNInvoice: async () => ({ payment_hash: 'ph', ...encoded }),
       _rln: {
         createLNInvoice: record('createLNInvoice'),
         createRgbInvoice: record('createRgbInvoice'),
@@ -98,6 +99,29 @@ describe('RlnWdkAdapter invoice/payment bodies', () => {
     expect(body.asset_id).toBe('rgb:usdt')
     expect(body.asset_amount).toBe(7)
     expect(body.amt_msat).toBeUndefined()
+  })
+
+  it.each([
+    ['camelCase', { assetId: 'rgb:usdt', assetAmount: 7 }],
+    ['snake_case', { asset_id: 'rgb:usdt', asset_amount: 7 }],
+  ])('sendPayment binds %s asset terms to the ones the invoice encodes', async (_name, terms) => {
+    const same = connectedRln({ asset_id: 'rgb:usdt', asset_amount: 7 })
+    await same.adapter.sendPayment({ invoice: 'lnbc1...', ...terms } as any)
+    expect(same.calls.sendPayment[0]).toMatchObject({ asset_id: 'rgb:usdt', asset_amount: 7 })
+
+    for (const encoded of [{ asset_id: 'rgb:other', asset_amount: 7 }, { asset_id: 'rgb:usdt', asset_amount: 8 }]) {
+      const { adapter, calls } = connectedRln(encoded)
+      await expect(adapter.sendPayment({ invoice: 'lnbc1...', ...terms } as any)).rejects.toMatchObject({
+        code: 'ASSET_MISMATCH',
+      })
+      expect(calls.sendPayment).toBeUndefined()
+    }
+  })
+
+  it('sendPayment refuses a fee limit it cannot apply', async () => {
+    const { adapter, calls } = connectedRln()
+    await expect(adapter.sendPayment({ invoice: 'lnbc1...', maxFeeSats: 5 })).rejects.toThrow(/routing-fee limit/)
+    expect(calls.sendPayment).toBeUndefined()
   })
 
   it('getInvoiceStatus queries the node with the bolt11 invoice, not a payment hash', async () => {
