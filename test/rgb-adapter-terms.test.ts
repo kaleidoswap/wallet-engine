@@ -137,7 +137,7 @@ describe('swap recovery records', () => {
     expect(other.getAtomicSwapStatus).not.toHaveBeenCalled()
 
     const same = await adapterWith('https://maker-a.example/api/', record())
-    await expect(same.adapter.getSwapStatus(HASH)).resolves.toMatchObject({ status: 'pending' })
+    await expect(same.adapter.getSwapStatus(HASH)).resolves.toMatchObject({ status: 'pending', accessToken: 'token-a' })
     expect(same.getAtomicSwapStatus.mock.calls[0][0].access_token).toBe('token-a')
   })
 
@@ -147,7 +147,8 @@ describe('swap recovery records', () => {
       record({ maker: undefined }),
       'Succeeded',
     )
-    await adapter.getSwapStatus(HASH)
+    const looked = await adapter.getSwapStatus(HASH)
+    expect(looked.accessToken).toBeUndefined()
     expect(getAtomicSwapStatus.mock.calls[0][0].access_token).toBe('')
     await adapter.getSwapStatus(HASH, 'token-a')
     expect(getAtomicSwapStatus.mock.calls[1][0].access_token).toBe('token-a')

@@ -1332,7 +1332,7 @@ export class RgbAdapter implements IProtocolAdapter {
       return {
         swapId,
         paymentHash: swapId,
-        accessToken: accessToken ?? record?.accessToken,
+        accessToken: accessToken ?? storedToken,
         status: mappedStatus,
         quote: {
           id: swapId,
