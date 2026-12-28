@@ -27,6 +27,10 @@ const REFUND_ADDRESS = 'bcrt1pzflae0sdljvlsacfdce8aum8dtgd2f5fvpjujze8wa6azh45z8
 const LIQUID_LOCKUP =
   'el1pqgft7r4ytdenml0gaj67393sd3qkt3nxex0ut5dt3plhzwf6jaww5wpq7p3x4f75f5gch3gktgxxwu2rxm394tsw8dchxedsc6r53w75cj24fq2u2ls5'
 const LIQUID_SCRIPT = '51203820f0626aa7d44d118bc5165a0c67714336e25aae0e3b717365b0c68748bbd4'
+const BTC_LOCKUP = 'bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0'
+const BTC_SCRIPT = '512079be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798'
+const USER_TXID = '44'.repeat(32)
+const SPEND_TXID = '55'.repeat(32)
 const SERVER_TXID = '11'.repeat(32)
 const CLAIM_TXID = '22'.repeat(32)
 const REFUND_TXID = '33'.repeat(32)
@@ -39,7 +43,7 @@ const BASE: BoltzChainSwapRecord = {
   userLockAmount: 100_000,
   serverLockAmount: 99_000,
   claimTimeoutBlockHeight: 5000,
-  lockupAddress: 'bcrt1qlockup',
+  lockupAddress: BTC_LOCKUP,
   destinationAddress: 'el1qdestination',
   refundAddress: REFUND_ADDRESS,
   phase: 'server_locked',
@@ -53,12 +57,14 @@ let tip: number
 let status: string
 let claims: Array<Record<string, unknown>>
 let refunds: Array<Record<string, unknown>>
+let lockupSpend: string | null
+let broadcastFailure: Error | null
 let refundFailure: ((params: Record<string, unknown>) => void) | null
 
 const chainData: IChainDataProvider = {
   tipHeight: async () => tip,
   getTransaction: async (_chain, txid) => txs.get(txid) ?? null,
-  getOutspend: async () => ({ spent: false }),
+  getOutspend: async () => (lockupSpend ? { spent: true, txid: lockupSpend, vin: 0 } : { spent: false }),
 }
 
 const transaction = (txid: string, blockHeight?: number): ChainTransaction => ({
@@ -76,7 +82,15 @@ beforeEach(() => {
   claims = []
   refunds = []
   refundFailure = null
-  const broadcast = (txid: string) => ({ broadcast: async () => txid, hex: () => '', txid: () => txid })
+  lockupSpend = null
+  broadcastFailure = null
+  const broadcast = (txid: string) => ({
+    broadcast: async () => {
+      if (broadcastFailure) throw broadcastFailure
+      return txid
+    },
+    hex: () => '', txid: () => txid,
+  })
   const manager = boltzSwapClientManager as any
   manager.config = { network: 'regtest' }
   manager.client = {
@@ -181,6 +195,90 @@ describe('settlement', () => {
     await swap.claim('swap-1')
     expect(claims).toEqual([])
     expect(await swap.listPending()).toEqual([])
+  })
+})
+
+describe('a refund the maker can still outrun', () => {
+  const withLockup = () =>
+    txs.set(USER_TXID, { ...transaction(USER_TXID, 850), vout: [{ scriptPubKey: BTC_SCRIPT, valueSat: 100_000 }] })
+  const spendWith = (txid: string, witness: string[]) => {
+    lockupSpend = txid
+    txs.set(txid, { ...transaction(txid), vin: [{ txid: USER_TXID, vout: 0, witness }] })
+  }
+
+  it('opens the claim when the maker takes our lockup before the refund confirms', async () => {
+    withLockup()
+    const { swap } = await swapWith({ phase: 'refundable', lockupTxid: USER_TXID })
+    await swap.refund('swap-1')
+    await expect(swap.claim('swap-1')).rejects.toMatchObject({ code: 'NOT_CLAIMABLE' })
+    spendWith(SPEND_TXID, ['aa'.repeat(32)])
+    await expect(swap.sync('swap-1')).resolves.toMatchObject({ phase: 'refunded', userLockupSpent: true })
+    tip = 6000
+    await expect(swap.claim('swap-1')).resolves.toMatchObject({ phase: 'claimed', claimTxid: CLAIM_TXID })
+  })
+
+  it('never takes our own refund for the spend of the maker', async () => {
+    withLockup()
+    const { swap } = await swapWith({ phase: 'refundable', lockupTxid: USER_TXID })
+    await swap.refund('swap-1')
+    spendWith(REFUND_TXID, ['aa'.repeat(32)])
+    const pending = await swap.sync('swap-1')
+    expect(pending).toMatchObject({ phase: 'refunded', settlementPending: true })
+    expect(pending.userLockupSpent).toBeUndefined()
+
+    txs.set(REFUND_TXID, transaction(REFUND_TXID, 901))
+    const settled = await swap.sync('swap-1')
+    expect(settled.phase).toBe('refunded')
+    expect(settled.settlementPending).toBeUndefined()
+    expect(settled.userLockupSpent).toBeUndefined()
+    expect(await swap.listPending()).toEqual([])
+  })
+})
+
+describe('an interrupted broadcast', () => {
+  it('is found again when the claim did go out', async () => {
+    const { swap, store } = await swapWith({})
+    broadcastFailure = new Error('interrupted')
+    await expect(swap.claim('swap-1')).rejects.toThrow(/interrupted/)
+    expect(await store.get('swap-1')).toMatchObject({ phase: 'server_locked', claimAttempts: [CLAIM_TXID] })
+    txs.set(CLAIM_TXID, transaction(CLAIM_TXID))
+    await expect(swap.sync('swap-1')).resolves.toMatchObject({
+      phase: 'claimed',
+      claimTxid: CLAIM_TXID,
+      settlementPending: true,
+    })
+    await swap.claim('swap-1')
+    expect(claims).toHaveLength(1)
+  })
+
+  it('keeps the claim guards when the claim is not known to have gone out', async () => {
+    const { swap } = await swapWith({})
+    broadcastFailure = new Error('interrupted')
+    await expect(swap.claim('swap-1')).rejects.toThrow(/interrupted/)
+    broadcastFailure = null
+    txs.set(SERVER_TXID, transaction(SERVER_TXID))
+    await expect(swap.claim('swap-1')).rejects.toMatchObject({ code: 'LOCKUP_UNCONFIRMED' })
+    txs.set(SERVER_TXID, transaction(SERVER_TXID, 890))
+    await expect(swap.claim('swap-1')).resolves.toMatchObject({ phase: 'claimed' })
+    expect(claims[1]).not.toHaveProperty('allowZeroConf')
+  })
+
+  it('learns from the chain that the maker used the preimage of such a claim', async () => {
+    txs.set(USER_TXID, { ...transaction(USER_TXID, 850), vout: [{ scriptPubKey: BTC_SCRIPT, valueSat: 100_000 }] })
+    const { swap } = await swapWith({ lockupTxid: USER_TXID, claimAttempts: [CLAIM_TXID] })
+    lockupSpend = SPEND_TXID
+    txs.set(SPEND_TXID, { ...transaction(SPEND_TXID), vin: [{ txid: USER_TXID, vout: 0, witness: ['aa'.repeat(32)] }] })
+    await expect(swap.sync('swap-1')).resolves.toMatchObject({ userLockupSpent: true })
+  })
+
+  it('is found again for a refund', async () => {
+    const { swap } = await swapWith({ phase: 'refundable', lockupTxid: 'funding' })
+    broadcastFailure = new Error('interrupted')
+    await expect(swap.refund('swap-1')).rejects.toThrow(/interrupted/)
+    const built = refunds.length
+    txs.set(REFUND_TXID, transaction(REFUND_TXID, 901))
+    await expect(swap.refund('swap-1')).resolves.toMatchObject({ phase: 'refunded', refundTxid: REFUND_TXID })
+    expect(refunds).toHaveLength(built)
   })
 })
 

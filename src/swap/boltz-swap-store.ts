@@ -91,6 +91,12 @@ export interface BoltzChainSwapRecord {
    * provider. Absent once confirmed, and when no provider serves its chain.
    */
   settlementPending?: boolean
+  /**
+   * Txids written before each broadcast, so one that is interrupted is still
+   * found. They prove nothing by themselves: the transaction may never have left.
+   */
+  claimAttempts?: string[]
+  refundAttempts?: string[]
   createdAt: number
   updatedAt: number
   /** `createChainSwap` response, bigint-preserving (see `encode`/`decode`). */

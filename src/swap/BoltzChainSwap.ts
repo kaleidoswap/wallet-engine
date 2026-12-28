@@ -482,11 +482,25 @@ export class BoltzChainSwap {
    * back holds the previous phase.
    *
    * A broadcast claim or refund is only checked for its confirmation; when the
-   * chain no longer knows it, call `claim` or `refund` again to rebroadcast.
+   * chain no longer knows it, call `claim` or `refund` again to rebroadcast. Until
+   * a refund confirms the maker can still take our lockup, which opens the claim.
    */
   async sync(swapId: string): Promise<BoltzChainSwapRecord> {
     const record = await this.require(swapId)
-    if (record.settlementPending) return (await this.checkSettlement(record)).record
+    if (record.settlementPending) {
+      const side = record.phase === 'claimed' ? 'claim' : 'refund'
+      const { record: current } = await this.locateBroadcast(record, side)
+      const watchLockup = current.phase === 'refunded' && current.settlementPending && !current.userLockupSpent
+      if (!watchLockup || !(await this.userLockupSpendSeen(current))) return current
+      return this.store.update(current, () => ({ userLockupSpent: true }))
+    }
+    if (record.phase !== 'claimed' && record.phase !== 'refunded') {
+      for (const side of ['claim', 'refund'] as const) {
+        if (!(side === 'claim' ? record.claimAttempts : record.refundAttempts)?.length) continue
+        const attempt = await this.locateBroadcast(record, side)
+        if (attempt.known) return attempt.record
+      }
+    }
     const client = boltzSwapClientManager.getClient()
     const raw = (await client.swap(swapId)) as { status?: unknown }
     const status = typeof raw?.status === 'string' ? raw.status : undefined
@@ -516,13 +530,9 @@ export class BoltzChainSwap {
       }
     }
 
-    if (!record.userLockupSpent && status === 'transaction.claimed') {
-      const spent = await this.observeUserLockupSpend(record).catch((error: unknown) => {
-        const reason = error instanceof Error ? error.message : String(error)
-        log.warn(`[BoltzChainSwap] ${swapId}: could not verify the maker's spend of our lockup: ${reason}`)
-        return false
-      })
-      if (spent) updated.userLockupSpent = true
+    // An interrupted claim may have shown the maker the preimage, whatever it reports.
+    if (!record.userLockupSpent && (status === 'transaction.claimed' || record.claimAttempts?.length)) {
+      if (await this.userLockupSpendSeen(record)) updated.userLockupSpent = true
     }
 
     return this.store.update(record, (latest) => ({
@@ -539,22 +549,61 @@ export class BoltzChainSwap {
     }))
   }
 
-  /** Look a broadcast claim or refund up on its chain and record its confirmation. */
-  private async checkSettlement(
-    record: BoltzChainSwapRecord
+  /**
+   * Look a claim or refund of ours up on its chain, interrupted broadcasts
+   * included, and record what is found.
+   */
+  private async locateBroadcast(
+    record: BoltzChainSwapRecord,
+    side: 'claim' | 'refund'
   ): Promise<{ record: BoltzChainSwapRecord; known: boolean }> {
-    const claimed = record.phase === 'claimed'
-    const txid = claimed ? record.claimTxid : record.refundTxid
-    const chainKind = ASSET_CHAIN_KIND[claimed ? record.to : record.from]
+    const claim = side === 'claim'
+    const phase = claim ? 'claimed' : 'refunded'
+    const recorded = claim ? record.claimTxid : record.refundTxid
+    const attempts = (claim ? record.claimAttempts : record.refundAttempts) ?? []
+    const chainKind = ASSET_CHAIN_KIND[claim ? record.to : record.from]
     const provider = this.chainData(chainKind)
-    if (!txid || !provider) return { record, known: true }
-    const tx = await provider.getTransaction(chainKind, txid)
-    if (!tx) return { record, known: false }
-    if (tx.blockHeight === undefined) return { record, known: true }
-    const settled = await this.store.update(record, (latest) =>
-      (claimed ? latest.claimTxid : latest.refundTxid) === txid ? { settlementPending: undefined } : {}
+    if (!provider) return { record, known: record.phase === phase }
+
+    let found: ChainTransaction | null = null
+    for (const txid of new Set([...(recorded ? [recorded] : []), ...attempts])) {
+      const tx = await provider.getTransaction(chainKind, txid)
+      if (tx && (!found || tx.blockHeight !== undefined)) found = tx
+      if (found?.blockHeight !== undefined) break
+    }
+    if (!found) return { record, known: false }
+    const { txid, blockHeight } = found
+    const updated = await this.store.update(record, (latest) =>
+      !claim && latest.phase === 'claimed'
+        ? {}
+        : {
+            phase,
+            ...(claim ? { claimTxid: txid } : { refundTxid: txid }),
+            settlementPending: blockHeight === undefined ? true : undefined,
+          }
     )
-    return { record: settled, known: true }
+    return { record: updated, known: true }
+  }
+
+  /** Whether the maker's spend of our lockup, and so the preimage, is on chain. */
+  private async userLockupSpendSeen(record: BoltzChainSwapRecord): Promise<boolean> {
+    return this.observeUserLockupSpend(record).catch((error: unknown) => {
+      const reason = error instanceof Error ? error.message : String(error)
+      log.warn(`[BoltzChainSwap] ${record.swapId}: could not verify the maker's spend of our lockup: ${reason}`)
+      return false
+    })
+  }
+
+  /** Write the txid down first: a broadcast can succeed without us hearing of it. */
+  private async noteAttempt(
+    record: BoltzChainSwapRecord,
+    field: 'claimAttempts' | 'refundAttempts',
+    txid: string
+  ): Promise<void> {
+    if (!TXID_RE.test(txid)) return
+    await this.store.update(record, (latest) => ({
+      [field]: [...new Set([...(latest[field] ?? []), txid.toLowerCase()])],
+    }))
   }
 
   /** Whether a broadcast on `chain` can later be checked for its confirmation. */
@@ -584,10 +633,10 @@ export class BoltzChainSwap {
    */
   async claim(swapId: string): Promise<BoltzChainSwapRecord> {
     const record = await this.require(swapId)
-    if (record.phase === 'claimed') {
-      if (!record.settlementPending) return record
-      const settlement = await this.checkSettlement(record)
-      if (settlement.known) return settlement.record
+    if (record.phase === 'claimed' && !record.settlementPending) return record
+    if (record.phase === 'claimed' || record.claimAttempts?.length) {
+      const earlier = await this.locateBroadcast(record, 'claim')
+      if (earlier.known) return earlier.record
     }
     const lockup = await this.assertClaimable(record)
     const script = this.buildScript(record, 'claim')
@@ -602,6 +651,7 @@ export class BoltzChainSwap {
         ? { claimLockup: { chain: ASSET_CHAIN_KIND[record.to], hex: lockup.hex, txid: lockup.txid } }
         : {}),
     })
+    await this.noteAttempt(record, 'claimAttempts', tx.txid())
     const claimTxid = requireString(
       await tx.broadcast(
         boltzSwapClientManager.getConfig().network,
@@ -629,10 +679,10 @@ export class BoltzChainSwap {
    */
   async refund(swapId: string, legacyRefundAddress?: string): Promise<BoltzChainSwapRecord> {
     let record = await this.require(swapId)
-    if (record.phase === 'refunded') {
-      if (!record.settlementPending) return record
-      const settlement = await this.checkSettlement(record)
-      if (settlement.known) return settlement.record
+    if (record.phase === 'refunded' && !record.settlementPending) return record
+    if (record.phase === 'refunded' || record.refundAttempts?.length) {
+      const earlier = await this.locateBroadcast(record, 'refund')
+      if (earlier.known) return earlier.record
     }
     if (!record.lockupTxid) {
       throw new ProtocolError(
@@ -651,6 +701,7 @@ export class BoltzChainSwap {
     const params = this.txParams(record, key.secretKey, refundAddress)
     const send = async (path: Record<string, unknown>): Promise<string> => {
       const tx = await script.constructRefund({ ...params, ...path })
+      await this.noteAttempt(record, 'refundAttempts', tx.txid())
       return requireString(
         await tx.broadcast(
           network,
@@ -901,6 +952,8 @@ export class BoltzChainSwap {
     if (vout < 0) return false
     const outspend = await provider.getOutspend(chainKind, lockupTx.txid, vout)
     if (!outspend.spent || !outspend.txid || outspend.vin === undefined) return false
+    const ownRefunds = [record.refundTxid, ...(record.refundAttempts ?? [])]
+    if (ownRefunds.includes(outspend.txid.toLowerCase())) return false
     const spend = await provider.getTransaction(chainKind, outspend.txid)
     if (!spend) return false
     const preimage = this.masterKey().derivePreimage(BigInt(record.index)).preimage.toLowerCase()
