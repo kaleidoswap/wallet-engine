@@ -86,6 +86,11 @@ export interface BoltzChainSwapRecord {
   lockupTxid?: string
   claimTxid?: string
   refundTxid?: string
+  /**
+   * The claim or refund is broadcast but not yet seen confirmed by the trusted
+   * provider. Absent once confirmed, and when no provider serves its chain.
+   */
+  settlementPending?: boolean
   createdAt: number
   updatedAt: number
   /** `createChainSwap` response, bigint-preserving (see `encode`/`decode`). */
@@ -120,10 +125,36 @@ export function decode(text: string): unknown {
   })
 }
 
-export class BoltzChainSwapStore {
-  /** Serializes index allocation so two concurrent creates cannot share an index. */
-  private indexLock: Promise<unknown> = Promise.resolve()
+interface WebLocks {
+  request<T>(name: string, callback: () => Promise<T>): Promise<T>
+}
 
+const queues = new Map<string, Promise<unknown>>()
+
+/**
+ * Run read-modify-write work on `key` one at a time, across every store in this
+ * process and, where the runtime has Web Locks, every context of the origin.
+ */
+function serialized<T>(key: string, work: () => Promise<T>): Promise<T> {
+  const locks = (globalThis as { navigator?: { locks?: Partial<WebLocks> } }).navigator?.locks
+  const locked = (): Promise<T> =>
+    typeof locks?.request === 'function'
+      ? (locks as WebLocks).request(`wallet-engine:${key}`, work)
+      : work()
+  const run = (queues.get(key) ?? Promise.resolve()).then(locked)
+  // Keep the chain alive across failures so one bad read cannot wedge the queue.
+  const tail = run.then(
+    () => undefined,
+    () => undefined,
+  )
+  queues.set(key, tail)
+  void tail.then(() => {
+    if (queues.get(key) === tail) queues.delete(key)
+  })
+  return run
+}
+
+export class BoltzChainSwapStore {
   constructor(private storage: IStorageProvider) {}
 
   /** Build a store on the host-injected platform storage. */
@@ -144,7 +175,7 @@ export class BoltzChainSwapStore {
    * crash burns an index rather than risking a reuse the maker would reject.
    */
   async nextIndex(): Promise<number> {
-    const run = this.indexLock.then(async () => {
+    return serialized(KEY_INDEX, async () => {
       const raw = await this.storage.get(KEY_INDEX)
       const current = raw == null ? -1 : Number(raw)
       if (!Number.isSafeInteger(current)) {
@@ -158,9 +189,34 @@ export class BoltzChainSwapStore {
       await this.storage.set(KEY_INDEX, String(next))
       return next
     })
-    // Keep the chain alive across failures so one bad read cannot wedge the lock.
-    this.indexLock = run.catch(() => undefined)
-    return run
+  }
+
+  /** Store a new swap; an id already on record keeps the record it has. */
+  async insert(record: BoltzChainSwapRecord): Promise<void> {
+    const key = KEY_PREFIX + record.swapId
+    await serialized(key, async () => {
+      if ((await this.storage.get(key)) != null) {
+        throw new ProtocolError(
+          `Chain swap '${record.swapId}' is already on record`,
+          'BTC',
+          'SWAP_ID_CONFLICT'
+        )
+      }
+      await this.storage.set(key, encode(record))
+    })
+  }
+
+  /** Apply `patch` to the record as it is now, not as `known` was read earlier. */
+  async update(
+    known: BoltzChainSwapRecord,
+    patch: (latest: BoltzChainSwapRecord) => Partial<BoltzChainSwapRecord>
+  ): Promise<BoltzChainSwapRecord> {
+    return serialized(KEY_PREFIX + known.swapId, async () => {
+      const latest = (await this.get(known.swapId)) ?? known
+      const updated = { ...latest, ...patch(latest), updatedAt: Date.now() }
+      await this.put(updated)
+      return updated
+    })
   }
 
   async put(record: BoltzChainSwapRecord): Promise<void> {

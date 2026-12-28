@@ -453,24 +453,22 @@ export class BoltzChainSwap {
       updatedAt: now,
       response: encode(response),
     }
-    await this.store.put(record)
+    await this.store.insert(record)
     return record
   }
 
   /**
    * Record the lockup funding tx. Call as soon as the send is broadcast — from
-   * here the swap has funds at risk and must reach a claim or a refund.
+   * here the swap has funds at risk and must reach a claim or a refund. A lockup
+   * funded after the swap already failed can only be refunded.
    */
   async markLockupFunded(swapId: string, lockupTxid: string): Promise<BoltzChainSwapRecord> {
     const record = await this.require(swapId)
-    const updated: BoltzChainSwapRecord = {
-      ...record,
-      phase: record.phase === 'created' ? 'lockup_funded' : record.phase,
+    return this.store.update(record, (latest) => ({
+      phase:
+        latest.phase === 'created' ? 'lockup_funded' : latest.phase === 'failed' ? 'refundable' : latest.phase,
       lockupTxid,
-      updatedAt: Date.now(),
-    }
-    await this.store.put(updated)
-    return updated
+    }))
   }
 
   /**
@@ -482,16 +480,20 @@ export class BoltzChainSwap {
    * depth; `transaction.claimed` only sets `userLockupSpent` once the provider
    * shows a spend of our lockup carrying the preimage. A hint the chain does not
    * back holds the previous phase.
+   *
+   * A broadcast claim or refund is only checked for its confirmation; when the
+   * chain no longer knows it, call `claim` or `refund` again to rebroadcast.
    */
   async sync(swapId: string): Promise<BoltzChainSwapRecord> {
     const record = await this.require(swapId)
+    if (record.settlementPending) return (await this.checkSettlement(record)).record
     const client = boltzSwapClientManager.getClient()
     const raw = (await client.swap(swapId)) as { status?: unknown }
     const status = typeof raw?.status === 'string' ? raw.status : undefined
     const updated: BoltzChainSwapRecord = {
       ...record,
       status,
-      phase: nextPhase(record.phase, status),
+      phase: nextPhase(record.phase === 'failed' && record.lockupTxid ? 'refundable' : record.phase, status),
       updatedAt: Date.now(),
     }
 
@@ -523,8 +525,41 @@ export class BoltzChainSwap {
       if (spent) updated.userLockupSpent = true
     }
 
-    await this.store.put(updated)
-    return updated
+    return this.store.update(record, (latest) => ({
+      status,
+      // A claim, refund or funding recorded meanwhile outranks this older read.
+      ...(latest.phase === record.phase ? { phase: updated.phase } : {}),
+      ...(updated.serverLockupTxid && !latest.claimTxid
+        ? {
+            serverLockupTxid: updated.serverLockupTxid,
+            serverLockupConfirmations: updated.serverLockupConfirmations,
+          }
+        : {}),
+      ...(updated.userLockupSpent ? { userLockupSpent: true } : {}),
+    }))
+  }
+
+  /** Look a broadcast claim or refund up on its chain and record its confirmation. */
+  private async checkSettlement(
+    record: BoltzChainSwapRecord
+  ): Promise<{ record: BoltzChainSwapRecord; known: boolean }> {
+    const claimed = record.phase === 'claimed'
+    const txid = claimed ? record.claimTxid : record.refundTxid
+    const chainKind = ASSET_CHAIN_KIND[claimed ? record.to : record.from]
+    const provider = this.chainData(chainKind)
+    if (!txid || !provider) return { record, known: true }
+    const tx = await provider.getTransaction(chainKind, txid)
+    if (!tx) return { record, known: false }
+    if (tx.blockHeight === undefined) return { record, known: true }
+    const settled = await this.store.update(record, (latest) =>
+      (claimed ? latest.claimTxid : latest.refundTxid) === txid ? { settlementPending: undefined } : {}
+    )
+    return { record: settled, known: true }
+  }
+
+  /** Whether a broadcast on `chain` can later be checked for its confirmation. */
+  private settlementPendingOn(chain: ChainKind): true | undefined {
+    return this.chainData(chain) ? true : undefined
   }
 
   /**
@@ -543,10 +578,17 @@ export class BoltzChainSwap {
    *
    * Takes the non-cooperative script path: the cooperative MuSig2 keyspend needs a
    * signature exchange the SDK's params object cannot express.
+   *
+   * A claim already broadcast is returned as is while the chain knows it, and
+   * built again when it does not.
    */
   async claim(swapId: string): Promise<BoltzChainSwapRecord> {
     const record = await this.require(swapId)
-    if (record.phase === 'claimed') return record
+    if (record.phase === 'claimed') {
+      if (!record.settlementPending) return record
+      const settlement = await this.checkSettlement(record)
+      if (settlement.known) return settlement.record
+    }
     const lockup = await this.assertClaimable(record)
     const script = this.buildScript(record, 'claim')
     const master = this.masterKey()
@@ -555,6 +597,7 @@ export class BoltzChainSwap {
     const tx = await script.constructClaim(preimage.preimage, {
       ...this.txParams(record, key.secretKey, record.destinationAddress),
       cooperative: false,
+      ...this.claimPolicy(record),
       ...(lockup
         ? { claimLockup: { chain: ASSET_CHAIN_KIND[record.to], hex: lockup.hex, txid: lockup.txid } }
         : {}),
@@ -568,23 +611,29 @@ export class BoltzChainSwap {
       ),
       'claim transaction id'
     )
-    const updated: BoltzChainSwapRecord = {
-      ...record,
+    return this.store.update(record, () => ({
       phase: 'claimed',
       claimTxid,
+      settlementPending: this.settlementPendingOn(ASSET_CHAIN_KIND[record.to]),
       ...(lockup
         ? { serverLockupTxid: lockup.txid, serverLockupConfirmations: lockup.confirmations }
         : {}),
-      updatedAt: Date.now(),
-    }
-    await this.store.put(updated)
-    return updated
+    }))
   }
 
-  /** Refund our own lockup to its source-chain address after failure or expiry. */
+  /**
+   * Refund our own lockup to its source-chain address after failure or expiry:
+   * with the maker's signature when it gives one, else over the script path,
+   * which needs only the timeout. A refund already broadcast is returned as is
+   * while the chain knows it, and built again when it does not.
+   */
   async refund(swapId: string, legacyRefundAddress?: string): Promise<BoltzChainSwapRecord> {
     let record = await this.require(swapId)
-    if (record.phase === 'refunded') return record
+    if (record.phase === 'refunded') {
+      if (!record.settlementPending) return record
+      const settlement = await this.checkSettlement(record)
+      if (settlement.known) return settlement.record
+    }
     if (!record.lockupTxid) {
       throw new ProtocolError(
         `Swap ${swapId} has no recorded lockup — nothing to refund`,
@@ -595,47 +644,62 @@ export class BoltzChainSwap {
     const { network } = boltzSwapClientManager.getConfig()
     const refundAddress = this.assertRefundAddress(record.refundAddress ?? legacyRefundAddress, record.from, network)
     if (record.refundAddress == null) {
-      record = { ...record, refundAddress, updatedAt: Date.now() }
-      await this.store.put(record)
+      record = await this.store.update(record, () => ({ refundAddress }))
     }
     const script = this.buildScript(record, 'lockup')
     const key = this.masterKey().deriveSwapKey(BigInt(record.index))
-    const tx = await script.constructRefund(this.txParams(record, key.secretKey, refundAddress))
-    const refundTxid = requireString(
-      await tx.broadcast(
-        boltzSwapClientManager.getConfig().network,
-        this.config.bitcoinEsploraUrl ?? null,
-        this.config.liquidEsploraUrl ?? null,
-        null
-      ),
-      'refund transaction id'
-    )
-    const updated: BoltzChainSwapRecord = {
-      ...record,
+    const params = this.txParams(record, key.secretKey, refundAddress)
+    const send = async (path: Record<string, unknown>): Promise<string> => {
+      const tx = await script.constructRefund({ ...params, ...path })
+      return requireString(
+        await tx.broadcast(
+          network,
+          this.config.bitcoinEsploraUrl ?? null,
+          this.config.liquidEsploraUrl ?? null,
+          null
+        ),
+        'refund transaction id'
+      )
+    }
+    const { swapAuth } = decode(record.response) as { swapAuth?: unknown }
+    let refundTxid: string
+    try {
+      refundTxid = await send(typeof swapAuth === 'string' && swapAuth ? { swapAuth } : {})
+    } catch (cooperativeError: unknown) {
+      try {
+        refundTxid = await send({ cooperative: false })
+      } catch (scriptError: unknown) {
+        const reason = scriptError instanceof Error ? scriptError.message : String(scriptError)
+        log.warn(`[BoltzChainSwap] ${swapId}: script-path refund failed too: ${reason}`)
+        throw cooperativeError
+      }
+    }
+    return this.store.update(record, () => ({
       phase: 'refunded',
       refundTxid,
-      updatedAt: Date.now(),
-    }
-    await this.store.put(updated)
-    return updated
+      settlementPending: this.settlementPendingOn(ASSET_CHAIN_KIND[record.from]),
+    }))
   }
 
   /**
    * Swaps still owing an action — the work list for a resume-on-unlock pass.
-   * Excludes settled swaps and ones that expired before we funded them.
+   * Excludes settled swaps and ones that expired before we funded them. Includes
+   * a broadcast claim or refund until it is seen confirmed (`settlementPending`).
    */
   async listPending(): Promise<BoltzChainSwapRecord[]> {
     const records = await this.store.list()
     return records.filter(
-      (r) => r.phase !== 'claimed' && r.phase !== 'refunded' && r.phase !== 'failed'
+      (r) =>
+        r.settlementPending ||
+        (r.phase === 'failed' ? !!r.lockupTxid : r.phase !== 'claimed' && r.phase !== 'refunded')
     )
   }
 
   /**
    * Gate on the two conditions making a claim safe: the maker's lockup is
    * verified on chain at the required depth, and the claim timeout is far enough
-   * off (by the trusted tip) to land first. Both are waived once
-   * `userLockupSpent` is set — the preimage is already public — though the lockup
+   * off (by the trusted tip) to land first. Both are waived once the preimage is
+   * public (`userLockupSpent`, or a claim of ours was broadcast), though the lockup
    * is still located when a provider is available, so the claim can be pinned.
    *
    * Returns the verified lockup, or null when no provider serves the chain and
@@ -647,7 +711,7 @@ export class BoltzChainSwap {
     const chainKind = ASSET_CHAIN_KIND[record.to]
     const provider = this.chainData(chainKind)
 
-    if (record.userLockupSpent) {
+    if (preimageIsPublic(record)) {
       if (!provider) return null
       const check = await this.checkServerLockup(record, { allowZeroConf: true })
       return check.verified ? check : null
@@ -890,6 +954,22 @@ export class BoltzChainSwap {
     return address
   }
 
+  /**
+   * The SDK repeats the claim guards on its own defaults: tell it what the host
+   * configured, or that waiting no longer protects anything.
+   */
+  private claimPolicy(record: BoltzChainSwapRecord): Record<string, unknown> {
+    if (preimageIsPublic(record)) return { allowZeroConf: true, claimSafetyMarginBlocks: 0 }
+    const margin = this.config.claimTimeoutMarginBlocks?.[ASSET_CHAIN_KIND[record.to]]
+    return {
+      ...(this.config.allowZeroConf ? { allowZeroConf: true } : {}),
+      ...(this.config.minLockupConfirmations === undefined
+        ? {}
+        : { minConfirmations: this.config.minLockupConfirmations }),
+      ...(margin === undefined ? {} : { claimSafetyMarginBlocks: margin }),
+    }
+  }
+
   private txParams(
     record: BoltzChainSwapRecord,
     keysSecretHex: string,
@@ -911,6 +991,10 @@ export class BoltzChainSwap {
   }
 }
 
+function preimageIsPublic(record: BoltzChainSwapRecord): boolean {
+  return !!record.userLockupSpent || !!record.claimTxid
+}
+
 /** True when input `vin` of `tx` carries `preimage` (hex) in its witness stack. */
 export function witnessRevealsPreimage(tx: ChainTransaction, vin: number, preimage: string): boolean {
   const input = tx.vin[vin]
@@ -929,11 +1013,11 @@ export function witnessRevealsPreimage(tx: ChainTransaction, vin: number, preima
  */
 export function nextPhase(current: BoltzChainSwapPhase, status?: string): BoltzChainSwapPhase {
   if (current === 'claimed' || current === 'refunded') return current
-  const funded = current !== 'created'
+  const funded = current !== 'created' && current !== 'failed'
   switch (status) {
     case 'transaction.mempool':
     case 'transaction.confirmed':
-      return current === 'created' ? 'lockup_funded' : current
+      return funded ? current : 'lockup_funded'
     // Mempool-only: seen, not claimable. The maker can still replace an
     // RBF-signalling lockup, and our claim would already have published the
     // preimage. Confirmation is what makes the lockup ours to take.
