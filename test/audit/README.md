@@ -73,7 +73,7 @@ defect is *absent*.
 | --- | --- | --- |
 | `A` | ArkadeClientManager teardown race | [`probe-A-arkade-and-nsec.test.ts`](./probe-A-arkade-and-nsec.test.ts) |
 | `A` | ProtocolManager.disconnectAll() used to resolve successfully after its 2s bounded timeout even when an adapter's teardown never ran, leaving a live, still-connected (still signing-capable) adapter reachable through getAdapter() — which is unrestricted when no policy is configured (the default). | [`probe-A-protocol-manager-stalled-teardown.test.ts`](./probe-A-protocol-manager-stalled-teardown.test.ts) |
-| `A` | 185) is documented as the metadata source "for display in the confirmation popup" and its doc comment promises "estimated value transferred", but it returns only input/output COUNTS — a host using it cannot show amount or destination for a drain PSBT. | [`probe-A-psbt-meta.test.ts`](./probe-A-psbt-meta.test.ts) |
+| `A` | decodePsbtMeta carries what a confirmation popup must show. | [`probe-A-psbt-meta.test.ts`](./probe-A-psbt-meta.test.ts) |
 | `A` | signature strings must have one canonical length. | [`probe-A-zbase32-malleability.test.ts`](./probe-A-zbase32-malleability.test.ts) |
 | `N` | the Arkade snapshot cache does NOT have the O6 defect that was fixed in the Spark balance cache (aac6ac6). | [`probe-N-arkade-snapshot-cache.test.ts`](./probe-N-arkade-snapshot-cache.test.ts) |
 

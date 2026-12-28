@@ -1768,6 +1768,7 @@ export class RgbLibWasmAdapter
   }
 
   async beginInstantOfferPurchase(params: RgbInstantOfferBuyParams): Promise<RgbInstantOfferPurchase> {
+    const purchases = this.instantPurchases
     this.requireInstantOffers('presignedBuyBegin')
     const listing = normalizeListing(params.listing, params.offer)
     const price = BigInt(listing.priceSats)
@@ -1853,7 +1854,7 @@ export class RgbLibWasmAdapter
         )
       }
       const purchaseId = String(buy?.txid ?? '')
-      this.instantPurchases.set(purchaseId, {
+      purchases.set(purchaseId, {
         psbt: String(buy?.psbt ?? ''),
         template: listing.psbt,
         consignment,
@@ -1886,7 +1887,8 @@ export class RgbLibWasmAdapter
     waitingSafeHeight?: boolean
   }> {
     this.requireInstantOffers('presignedBuyEnd')
-    const p = this.instantPurchases.get(params.purchaseId)
+    const purchases = this.instantPurchases
+    const p = purchases.get(params.purchaseId)
     // Only a purchase this adapter built is signed: the PSBT never comes from the caller.
     if (!p) throw offerInvalid('Unknown or expired purchase: start it again')
     const broadcast = params.broadcast ?? true
@@ -1899,7 +1901,7 @@ export class RgbLibWasmAdapter
     } finally {
       await this.flushState()
     }
-    this.instantPurchases.delete(params.purchaseId)
+    purchases.delete(params.purchaseId)
     if (String(res?.status) === 'Failed') throw offerInvalid('The consignment was refused')
     // rgb-lib-wasm does not broadcast a purchase (it pays the seller) while the history bought
     // is not at the safe height: refreshBalances broadcasts it once it is.
@@ -2535,6 +2537,7 @@ export class RgbLibWasmAdapter
     const wallet = this.account as { free?: () => unknown } | null
     this.online = null
     this.stateUnsaved = false
+    this.instantPurchases = new Map()
     try {
       await super.releaseSession()
     } finally {
