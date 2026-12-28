@@ -14,7 +14,8 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
   hold separate funds, so persist the choice per wallet and give each its own
   `storage`.
 - `decodePsbtMeta` also returns every output (amount, script and, when a network
-  is given, address), the input and output totals and the fee.
+  is given, address), the input and output totals, the fee, and whether the PSBT
+  proves the input amounts (`inputAmountsVerified`).
 
 ### Changed
 
@@ -24,7 +25,8 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 - RGB-L1 sends and previews require exact positive safe integers in base units.
 - **Behaviour change:** a policy with `maxAmountSat` now applies to `signPsbt`,
   against the total of the PSBT's inputs. A PSBT over the limit, or whose
-  inputs do not carry their amounts, is refused.
+  inputs do not prove their amounts, is refused. A non-taproot input needs
+  `nonWitnessUtxo`; for a taproot input `witnessUtxo` is enough.
 - A grant with `protocols` requires the request to name one of them.
 - `parseUnifiedReceiveURI` matches parameter names case-insensitively, honours
   `req-` on the parameters it supports, and returns null for a URI that

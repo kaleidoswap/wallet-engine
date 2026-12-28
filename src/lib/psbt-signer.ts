@@ -10,13 +10,17 @@
  *  - Throws on malformed input so the caller can surface an error to the dApp.
  */
 
-import { Address, NETWORK, OutScript, TEST_NETWORK, Transaction } from '@scure/btc-signer'
+import { Address, NETWORK, OutScript, RawTx, SigHash, TEST_NETWORK, Transaction } from '@scure/btc-signer'
+import { base64 } from '@scure/base'
 import { HDKey } from '@scure/bip32'
 import { resolveWalletSeed } from './wallet-seed'
 import { hexToBytes, bytesToHex } from '@noble/hashes/utils.js'
 
 // PSBT magic bytes: 0x70736274ff ("psbt" + separator 0xff)
 const PSBT_MAGIC = new Uint8Array([0x70, 0x73, 0x62, 0x74, 0xff])
+
+/** The magic bytes as base64, the encoding rgb-lib wallets use. Never valid hex. */
+const PSBT_BASE64_PREFIX = 'cHNidP'
 
 function assertPsbtMagic(bytes: Uint8Array): void {
   for (let i = 0; i < PSBT_MAGIC.length; i++) {
@@ -174,8 +178,14 @@ export interface PsbtMeta {
   /** Every output, in order, without telling payments and change apart. */
   outputs?: PsbtOutputMeta[]
   totalOutputSat?: number
-  /** Total of the inputs. Absent when any input does not carry its amount. */
+  /** Total of the inputs, as the PSBT states it. Absent when any input does not carry its amount. */
   totalInputSat?: number
+  /**
+   * True when a signature over this PSBT cannot be valid for other input amounts
+   * than the ones counted in `totalInputSat`. Treat the total and the fee as
+   * unknown otherwise.
+   */
+  inputAmountsVerified?: boolean
   feeSat?: number
 }
 
@@ -186,6 +196,34 @@ function inputAmountSat(tx: Transaction, idx: number): bigint | undefined {
     return input.nonWitnessUtxo.outputs[input.index]?.amount
   }
   return input.witnessUtxo?.amount
+}
+
+/**
+ * True when input `idx` proves its amount: the full previous transaction hashes
+ * to the outpoint's txid, or it is a taproot input whose sighash commits to every
+ * prevout. A witness copy alone proves nothing for the other script types.
+ */
+function isInputAmountVerified(tx: Transaction, idx: number): boolean {
+  const input = tx.getInput(idx)
+  if (input.nonWitnessUtxo) {
+    if (!input.txid || input.index == null || !input.nonWitnessUtxo.outputs[input.index]) return false
+    const previous = Transaction.fromRaw(RawTx.encode(input.nonWitnessUtxo), {
+      allowUnknownInputs: true,
+      allowUnknownOutputs: true,
+      allowUnknownVersion: true,
+      disableScriptCheck: true,
+    })
+    return previous.id === bytesToHex(input.txid)
+  }
+  if (!input.witnessUtxo) return false
+  // ANYONECANPAY leaves the other inputs out of the signature.
+  const sighash = input.sighashType ?? SigHash.DEFAULT
+  if (sighash !== SigHash.DEFAULT && sighash !== SigHash.ALL) return false
+  try {
+    return OutScript.decode(input.witnessUtxo.script).type === 'tr'
+  } catch {
+    return false
+  }
 }
 
 function toSafeSats(value: bigint): number | undefined {
@@ -210,14 +248,14 @@ function outputAddress(script: Uint8Array, network?: string): string | undefined
 }
 
 /**
- * Decode a PSBT into the data a confirmation popup needs: counts, every output's
+ * Decode a PSBT (hex or base64) into the data a confirmation popup needs: counts, every output's
  * amount and destination, and the input total and fee when the inputs carry their
- * amounts. `network` (mainnet, testnet, signet, regtest) enables addresses.
+ * amounts (`inputAmountsVerified` tells whether they are proven). `network` (mainnet, testnet, signet, regtest) enables addresses.
  * Never throws.
  */
-export function decodePsbtMeta(psbtHex: string, network?: string): PsbtMeta {
+export function decodePsbtMeta(psbt: string, network?: string): PsbtMeta {
   try {
-    const bytes = hexToBytes(psbtHex)
+    const bytes = psbt.startsWith(PSBT_BASE64_PREFIX) ? base64.decode(psbt) : hexToBytes(psbt)
     assertPsbtMagic(bytes)
     const tx = Transaction.fromPSBT(bytes)
     const outputs: PsbtOutputMeta[] = []
@@ -231,9 +269,11 @@ export function decodePsbtMeta(psbtHex: string, network?: string): PsbtMeta {
       outputs.push({ amountSat, scriptPubKey: bytesToHex(script), ...(address ? { address } : {}) })
     }
     let totalIn: bigint | undefined = tx.inputsLength > 0 ? 0n : undefined
+    let inputAmountsVerified = tx.inputsLength > 0
     for (let i = 0; i < tx.inputsLength && totalIn != null; i++) {
       const amount = inputAmountSat(tx, i)
       totalIn = amount == null ? undefined : totalIn + amount
+      inputAmountsVerified &&= amount != null && isInputAmountVerified(tx, i)
     }
     const totalOutputSat = toSafeSats(totalOut)
     const totalInputSat = totalIn == null ? undefined : toSafeSats(totalIn)
@@ -244,7 +284,7 @@ export function decodePsbtMeta(psbtHex: string, network?: string): PsbtMeta {
       isValid: true,
       outputs,
       ...(totalOutputSat == null ? {} : { totalOutputSat }),
-      ...(totalInputSat == null ? {} : { totalInputSat }),
+      ...(totalInputSat == null ? {} : { totalInputSat, inputAmountsVerified }),
       ...(feeSat == null ? {} : { feeSat }),
     }
   } catch {

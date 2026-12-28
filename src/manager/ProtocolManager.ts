@@ -683,9 +683,11 @@ export class ProtocolManager {
     const adapter = this.getActiveAdapterUnchecked()
     let amountSat: number | undefined
     if (this.policy) {
-      // The input total bounds what a signature can spend, change included.
+      // The input total bounds what a signature can spend, change included, but
+      // only when the PSBT proves it; otherwise the amount is unknown.
       const { decodePsbtMeta } = await import('../lib/psbt-signer')
-      amountSat = decodePsbtMeta(psbtHex).totalInputSat
+      const meta = decodePsbtMeta(psbtHex)
+      if (meta.inputAmountsVerified) amountSat = meta.totalInputSat
     }
     this.enforce('signPsbt', { protocol: adapter.protocolName, amountSat })
     if (typeof adapter.signPsbt !== 'function') {

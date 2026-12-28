@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import { Transaction, p2wpkh } from '@scure/btc-signer'
-import { bytesToHex } from '@noble/hashes/utils.js'
+import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js'
 import { ProtocolManager } from '../src/manager/ProtocolManager'
 import { PolicyError, type SigningPolicy } from '../src/policy'
 import { MemoAdapter } from '../examples/minimal-adapter/MemoAdapter'
@@ -255,14 +255,26 @@ describe('ProtocolManager pins what the policy evaluated', () => {
     const m = new ProtocolManager({ defaultProtocol: 'BTC', policy: { maxAmountSat: 10_000 } })
     m.registerAdapter(adapter)
     await m.connect('BTC', { protocol: 'BTC' })
-    const psbtOf = (amount: bigint) => {
+    const script = p2wpkh(new Uint8Array(33).fill(2)).script
+    const psbtOf = (amount: bigint, proven = true) => {
+      const previous = new Transaction()
+      previous.addOutput({ script, amount })
+      previous.addInput({ txid: new Uint8Array(32).fill(1), index: 0, finalScriptSig: new Uint8Array(1) })
       const tx = new Transaction()
-      const script = p2wpkh(new Uint8Array(33).fill(2)).script
-      tx.addInput({ txid: new Uint8Array(32).fill(1), index: 0, witnessUtxo: { script, amount } })
+      tx.addInput({
+        txid: hexToBytes(previous.id),
+        index: 0,
+        ...(proven
+          ? { nonWitnessUtxo: previous.toBytes(true, true) }
+          : { witnessUtxo: { script, amount } }),
+      })
       tx.addOutput({ script, amount: 1_000n })
       return bytesToHex(tx.toPSBT())
     }
     await expect(m.signPsbt(psbtOf(10_001n))).rejects.toMatchObject({ code: 'AMOUNT_OVER_GLOBAL_LIMIT' })
+    expect(signPsbt).not.toHaveBeenCalled()
+    // An amount the PSBT only states does not count towards the cap.
+    await expect(m.signPsbt(psbtOf(1_000n, false))).rejects.toMatchObject({ code: 'AMOUNT_UNKNOWN' })
     expect(signPsbt).not.toHaveBeenCalled()
     await expect(m.signPsbt(psbtOf(10_000n))).resolves.toMatchObject({ unchanged: false })
   })
