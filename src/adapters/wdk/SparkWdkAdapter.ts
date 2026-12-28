@@ -49,7 +49,7 @@ import {
 } from '../../lib/spark-lightning-settlement'
 import { sweepWindow } from '../../lib/spark-deposit-sweep-window'
 import { claimStaticDeposits, supportsStaticDeposits } from '../../lib/spark-static-deposit'
-import { BaseWdkAdapter } from './BaseWdkAdapter'
+import { BaseWdkAdapter, type ConnectionAttempt } from './BaseWdkAdapter'
 import {
   formatAmount,
   mapTransferStatus,
@@ -148,53 +148,70 @@ export class SparkWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter 
     if (!cfg.mnemonic) {
       throw new ProtocolError('SparkWdkAdapter requires a mnemonic', 'SPARK', 'CONFIG')
     }
-    await this.releasePreviousConnection()
-    this.mnemonic = cfg.mnemonic
-    this.network = cfg.network ?? 'mainnet'
+    await this.openConnection((attempt) => this.openWallet(cfg, attempt))
+  }
+
+  private async openWallet(cfg: SparkAdapterConfig, attempt: ConnectionAttempt): Promise<void> {
+    const network = cfg.network ?? 'mainnet'
     // Injectable loader (RN injects a static require; Node/Vite use the import fallback).
     // @ts-ignore — declared as a workspace/optional dep; resolved at runtime.
     const mod = await loadWdkModule('@tetherto/wdk-wallet-spark', () => import('@tetherto/wdk-wallet-spark'))
     const WalletManagerSpark = mod.default ?? mod
     // Resolve to seed bytes so nsec/hex-rooted wallets bypass the WDK base's
     // BIP-39 string validation (which throws "The seed phrase is invalid").
-    this.manager = new WalletManagerSpark(resolveWalletSeed(cfg.mnemonic), {
-      network: SPARK_NETWORK_MAP[this.network] ?? 'MAINNET',
+    const manager = new WalletManagerSpark(resolveWalletSeed(cfg.mnemonic), {
+      network: SPARK_NETWORK_MAP[network] ?? 'MAINNET',
     })
-    this.account = await this.manager.getAccount(cfg.accountIndex ?? 0)
+    attempt.onAbandon(() => manager.dispose?.())
+    const account = await manager.getAccount(cfg.accountIndex ?? 0)
+    attempt.onAbandon(() => account?.dispose?.())
+    attempt.onAbandon(() => account?.cleanupConnections?.())
+    attempt.assertCurrent()
+    let identityPubKeyHex: string | null
     try {
-      this.identityPubKeyHex = toHexLower(await this.account.getIdentityKey?.()) || null
+      identityPubKeyHex = toHexLower(await account.getIdentityKey?.()) || null
     } catch {
-      this.identityPubKeyHex = null
+      identityPubKeyHex = null
     }
     // Lazy-load the SDK address helpers used to classify send destinations. Kept
     // out of the static import graph so this sub-path stays SDK-free until used.
     // @ts-ignore — resolved at runtime; a transitive dep of the WDK Spark module.
-    this.sdk = await loadWdkModule('@buildonspark/spark-sdk', () => import('@buildonspark/spark-sdk'))
+    const sdk = await loadWdkModule('@buildonspark/spark-sdk', () => import('@buildonspark/spark-sdk'))
     // Back the native sparkClientManager singleton with this adapter's SparkWallet,
     // so host glue reading Spark through it (Flashnet AMM, Orchestra bridge) keeps
     // working under the WDK backend — no second wallet, no derivation drift. Lazy
     // imported so spark-client-manager never enters this sub-path's static graph.
+    const glue = await import('../../lib/spark-client-manager').catch(() => null)
+    attempt.assertCurrent()
+
+    this.manager = manager
+    this.account = account
+    this.sdk = sdk
+    this.mnemonic = cfg.mnemonic
+    this.network = network
+    this.identityPubKeyHex = identityPubKeyHex
+    this.connected = true
     try {
-      const { sparkClientManager } = await import('../../lib/spark-client-manager')
-      sparkClientManager.adoptExternalWallet((this.account as any)?._wallet, this.network)
+      glue?.sparkClientManager.adoptExternalWallet((account as any)?._wallet, network)
     } catch {
       /* flashnet/bridge glue is optional — never block connect on it */
     }
-    this.connected = true
   }
 
   /** Release the externally adopted signing wallet during teardown. */
-  async disconnect(): Promise<void> {
+  protected override async releaseSession(): Promise<void> {
     const adopted = (this.account as any)?._wallet
-    try {
-      if (adopted) {
-        const { sparkClientManager } = await import('../../lib/spark-client-manager')
-        sparkClientManager.releaseExternalWallet(adopted)
-      }
-    } catch {
-      /* the glue is optional on connect; releasing it must not block teardown */
+    // A new map: a createInvoice() still in flight keeps writing to the old one.
+    this.invoiceRequestIds = new Map()
+    this.identityPubKeyHex = null
+    const releaseAdopted = async () => {
+      if (!adopted) return
+      const { sparkClientManager } = await import('../../lib/spark-client-manager')
+      sparkClientManager.releaseExternalWallet(adopted)
     }
-    await super.disconnect()
+    // The glue is optional on connect, so failing to release it is not a teardown failure.
+    const [teardown] = await Promise.allSettled([super.releaseSession(), releaseAdopted()])
+    if (teardown.status === 'rejected') throw teardown.reason
   }
 
   async getConnectionInfo(): Promise<ConnectionInfo> {

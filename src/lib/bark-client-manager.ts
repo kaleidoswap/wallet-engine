@@ -115,6 +115,11 @@ class BarkClientManager implements BarkClient {
     return this.session.begin(WALLET_SLOT, config, (attempt) => this._doInitialize(config, attempt))
   }
 
+  /** Tear down the initialization behind `pending`, unless a newer one replaced it. */
+  async cancelInitialize(pending: Promise<WalletSessionToken | null>): Promise<void> {
+    if (this.session.isPending(WALLET_SLOT, pending)) await this.dispose()
+  }
+
   private async _doInitialize(
     config: BarkConfig,
     attempt: SessionAttempt,

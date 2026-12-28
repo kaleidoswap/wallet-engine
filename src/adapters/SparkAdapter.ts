@@ -25,7 +25,7 @@ import {
   saveSentTokenRecord,
 } from "../lib/spark-sent-token-records";
 import { sparkClientManager } from "../lib/spark-client-manager";
-import { assertOwnedSession, type WalletSessionToken } from "../lib/wallet-session";
+import { SharedClientConnection, assertOwnedSession, type WalletSessionToken } from "../lib/wallet-session";
 import { sweepWindow } from "../lib/spark-deposit-sweep-window";
 import { claimStaticDeposits, supportsStaticDeposits } from "../lib/spark-static-deposit";
 import { SparkConfig, SparkTransfer } from "../types/spark";
@@ -109,6 +109,13 @@ export class SparkAdapter implements IProtocolAdapter {
    */
   private session: WalletSessionToken | null = null;
 
+  private readonly connection = new SharedClientConnection({
+    ownsSession: (token) => sparkClientManager.ownsSession(token),
+    release: () => sparkClientManager.disconnect(),
+    cancelInitialize: (pending) => sparkClientManager.cancelInitialize(pending),
+  });
+  private connectAttempt = 0;
+
   /** Maps Lightning invoice string → LightningReceiveRequest ID for status polling. */
   private invoiceRequestIds = new Map<string, string>();
 
@@ -125,20 +132,17 @@ export class SparkAdapter implements IProtocolAdapter {
 
     // Drop the previous binding and key material before the singleton tears
     // the previous wallet down for the re-init.
-    this.session = null;
-    this.config = null;
+    const attempt = ++this.connectAttempt;
+    this.clearSession();
     try {
-      const session = await sparkClientManager.initialize(sparkConfig);
-      if (!session) {
-        throw new Error("wallet initialization was superseded by a teardown; nothing was installed");
-      }
+      const session = await this.connection.open(() => sparkClientManager.initialize(sparkConfig));
       this.session = session;
       this.config = sparkConfig;
       log.info("[SparkAdapter] Connected to Spark successfully");
     } catch (error: unknown) {
-      // Drop stale key material when a wallet-switch connection fails.
-      this.session = null;
-      this.config = null;
+      // Drop stale key material when a wallet-switch connection fails, but
+      // never the session a later connect() installed.
+      if (attempt === this.connectAttempt) this.clearSession();
       const msg = error instanceof Error ? error.message : String(error);
       throw new ConnectionError(`Failed to connect to Spark: ${msg}`, "SPARK", error);
     }
@@ -151,10 +155,18 @@ export class SparkAdapter implements IProtocolAdapter {
    */
   async disconnect(): Promise<void> {
     const owned = sparkClientManager.ownsSession(this.session);
+    this.clearSession();
+    const cancelled = this.connection.cancel();
+    if (owned) await sparkClientManager.disconnect();
+    await cancelled;
+    log.info("[SparkAdapter] Disconnected from Spark");
+  }
+
+  private clearSession(): void {
     this.session = null;
     this.config = null;
-    if (owned) await sparkClientManager.disconnect();
-    log.info("[SparkAdapter] Disconnected from Spark");
+    // A new map: a createInvoice() still in flight keeps writing to the old one.
+    this.invoiceRequestIds = new Map();
   }
 
   isConnected(): boolean {
@@ -598,6 +610,7 @@ export class SparkAdapter implements IProtocolAdapter {
 
     try {
       const wallet = this.wallet();
+      const requestIds = this.invoiceRequestIds;
       const result = await wallet.createLightningInvoice({
         amountSats: request.amount ?? 0,
         memo: request.description,
@@ -609,7 +622,7 @@ export class SparkAdapter implements IProtocolAdapter {
 
       // Store request ID for invoice status polling
       if (result.id && encodedInvoice) {
-        this.invoiceRequestIds.set(encodedInvoice, result.id);
+        requestIds.set(encodedInvoice, result.id);
       }
 
       const expiresAt = parseSdkExpiryMs(inv.expiresAt);

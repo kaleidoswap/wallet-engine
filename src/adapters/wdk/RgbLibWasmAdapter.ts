@@ -65,7 +65,7 @@ import {
   RGB_L1_PROFILE,
 } from './RgbCore'
 import type { RgbAssetSchema, RgbBalanceLike } from './RgbCore'
-import { BaseWdkAdapter } from './BaseWdkAdapter'
+import { BaseWdkAdapter, type ConnectionAttempt } from './BaseWdkAdapter'
 import { defaultRgbFeeRate } from '../../lib/rgb-fee-policy'
 import { applyTransactionFilter } from '../../lib/transaction-filter'
 import {
@@ -392,11 +392,15 @@ export class RgbLibWasmAdapter
     const cfg = config as RgbLibWasmAdapterConfig
     if (!cfg.mnemonic) throw new ProtocolError('RgbLibWasmAdapter requires a mnemonic', 'RGB_L1', 'CONFIG')
     if (!cfg.indexerUrl) throw new ProtocolError('RgbLibWasmAdapter requires an indexerUrl', 'RGB_L1', 'CONFIG')
-    await this.releasePreviousConnection()
-    this.network = cfg.network ?? 'mainnet'
-    this.transportEndpoints = cfg.transportEndpoints ?? []
-    const rgbNetwork = toRgbNetwork(this.network)
-    this.rgbNetwork = rgbNetwork
+    await this.openConnection((attempt) => this.openWallet(cfg, attempt))
+    if (typeof this.account?.presignSale === 'function') await this.releaseStalePurchases()
+    // The consistency check already ran a full scan.
+    if (cfg.skipConsistencyCheck) await this.recoverBtcStateIfThin()
+  }
+
+  private async openWallet(cfg: RgbLibWasmAdapterConfig, attempt: ConnectionAttempt): Promise<void> {
+    const network = cfg.network ?? 'mainnet'
+    const rgbNetwork = toRgbNetwork(network)
     const mainnetBfa = rgbNetwork === 'Mainnet' && cfg.allowBfaOnMainnet === true
 
     // The host injects an already-wasm-initialized module; the inline import is
@@ -409,7 +413,6 @@ export class RgbLibWasmAdapter
       /* already initialized */
     }
 
-    this.wasmModule = mod
     // Taproot keeps the account keys, and so the addresses, of existing wallets.
     const keys = mod.restoreKeys(rgbNetwork, cfg.mnemonic, 'Taproot')
     const walletData = {
@@ -442,7 +445,48 @@ export class RgbLibWasmAdapter
     const rawWallet = await mod.Wallet.create(walletData, walletKeys)
     // Not reentrant: an op starting mid-flight corrupts thread-locals and panics
     // ("Lazy instance poisoned"). Queue every wallet call so they never overlap.
-    this.account = serializeWasmAccount(rawWallet)
+    const account: any = serializeWasmAccount(rawWallet)
+    // Queued after pending calls; frees rgb-lib's IndexedDB connection.
+    attempt.onAbandon(() => account.free?.())
+    attempt.assertCurrent()
+    const skipConsistencyCheck = cfg.skipConsistencyCheck ?? false
+    let online: any
+    const goOnline = (evmChains: Record<string, unknown>) =>
+      account.goOnline({
+        indexerConfig: { Esplora: { url: cfg.indexerUrl } },
+        skipConsistencyCheck,
+        failedWitnessReceiveGraceSecs: FAILED_WITNESS_RECEIVE_GRACE_SECS,
+        vanillaSyncLookback: VANILLA_SYNC_LOOKBACK,
+        proxyAuthKeys: {},
+        // rgb-lib-wasm takes the chains as a Map keyed by chain ID
+        evmChains: new Map(Object.entries(evmChains).map(([chainId, chain]) => [Number(chainId), chain])),
+      })
+    const evmChains = rgbNetwork === 'Mainnet' && !mainnetBfa ? {} : toRgbLibEvmChains(cfg.evmChains)
+    try {
+      try {
+        online = await goOnline(evmChains)
+      } catch (e) {
+        if (!Object.keys(evmChains).length || !isEvmChainError(e)) throw e
+        // BFA mints wait for the chain; the rest of the wallet must not
+        // the error can carry the RPC URL, which may hold an API key
+        log.warn('[RGB-L1] EVM chains unusable, going online without them:', Object.keys(evmChains).join(', '))
+        online = await goOnline({})
+      }
+    } catch (e) {
+      // The store disagrees with the chain: surface it instead of trading on it.
+      if (wasmErrorStartsWith(e, 'Data is inconsistent')) {
+        throw new ProtocolError(`RGB wallet state is inconsistent: ${errorMessage(e)}`, 'RGB_L1', 'INCONSISTENT')
+      }
+      throw e
+    }
+    attempt.assertCurrent()
+
+    this.network = network
+    this.rgbNetwork = rgbNetwork
+    this.transportEndpoints = cfg.transportEndpoints ?? []
+    this.wasmModule = mod
+    this.account = account
+    this.online = online
     this.exposeHtlcOperations(typeof rawWallet.psbtOpPrepare === 'function')
     this.exposeLockConsignment(
       typeof rawWallet.psbtOpPrepare === 'function' &&
@@ -464,39 +508,7 @@ export class RgbLibWasmAdapter
         typeof mod?.inspectConsignment === 'function' &&
         typeof mod?.Invoice === 'function',
     )
-    const skipConsistencyCheck = cfg.skipConsistencyCheck ?? false
-    const goOnline = (evmChains: Record<string, unknown>) =>
-      this.account.goOnline({
-        indexerConfig: { Esplora: { url: cfg.indexerUrl } },
-        skipConsistencyCheck,
-        failedWitnessReceiveGraceSecs: FAILED_WITNESS_RECEIVE_GRACE_SECS,
-        vanillaSyncLookback: VANILLA_SYNC_LOOKBACK,
-        proxyAuthKeys: {},
-        // rgb-lib-wasm takes the chains as a Map keyed by chain ID
-        evmChains: new Map(Object.entries(evmChains).map(([chainId, chain]) => [Number(chainId), chain])),
-      })
-    const evmChains = rgbNetwork === 'Mainnet' && !mainnetBfa ? {} : toRgbLibEvmChains(cfg.evmChains)
-    try {
-      try {
-        this.online = await goOnline(evmChains)
-      } catch (e) {
-        if (!Object.keys(evmChains).length || !isEvmChainError(e)) throw e
-        // BFA mints wait for the chain; the rest of the wallet must not
-        // the error can carry the RPC URL, which may hold an API key
-        log.warn('[RGB-L1] EVM chains unusable, going online without them:', Object.keys(evmChains).join(', '))
-        this.online = await goOnline({})
-      }
-    } catch (e) {
-      // The store disagrees with the chain: surface it instead of trading on it.
-      if (wasmErrorStartsWith(e, 'Data is inconsistent')) {
-        throw new ProtocolError(`RGB wallet state is inconsistent: ${errorMessage(e)}`, 'RGB_L1', 'INCONSISTENT')
-      }
-      throw e
-    }
     this.connected = true
-    if (typeof rawWallet.presignSale === 'function') await this.releaseStalePurchases()
-    // The consistency check already ran a full scan.
-    if (skipConsistencyCheck) await this.recoverBtcStateIfThin()
   }
 
   /**
@@ -2498,11 +2510,11 @@ export class RgbLibWasmAdapter
     await this.flushState()
   }
 
-  override async disconnect(): Promise<void> {
+  protected override async releaseSession(): Promise<void> {
     const wallet = this.account as { free?: () => unknown } | null
     this.online = null
     try {
-      await super.disconnect()
+      await super.releaseSession()
     } finally {
       // rgb-lib keeps its IndexedDB connection until the wasm wallet is dropped,
       // which blocks a host deleting the store. Queued after pending calls.

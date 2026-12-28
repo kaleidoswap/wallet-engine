@@ -44,7 +44,7 @@ import {
   ProtocolError,
 } from '../../types/base'
 import { getCapabilities } from '../../capabilities'
-import { BaseWdkAdapter } from './BaseWdkAdapter'
+import { BaseWdkAdapter, type ConnectionAttempt } from './BaseWdkAdapter'
 import { PROTOCOL_OPERATIONS, ARKADE_LIGHTNING_OPERATIONS } from '../../capabilities/operations'
 import { loadWdkModule } from './moduleLoader'
 import { ensureEventSource, EVENT_SOURCE_MISSING_REASON } from '../../lib/arkade-eventsource'
@@ -56,6 +56,7 @@ import { decodeBolt11, isBolt11 } from '../../lib/bolt11'
 import { normalizeVtxos, sortVtxosByExpiry, summarizeBtcVtxos, toNumber, formatSats, formatUnits } from '../../lib/arkade-helpers'
 import { signLnMessage, verifyLnMessage } from '../../lib/ln-message-sign'
 import { resolveWalletSeed } from '../../lib/wallet-seed'
+import { sessionSupersededError } from '../../lib/wallet-session'
 import { applyTransactionFilter } from '../../lib/transaction-filter'
 import { arkadeIntentsClientManager } from '../../lib/arkade-intents-client-manager'
 import { stripLightningScheme } from '../../lib/lightning-uri'
@@ -144,6 +145,8 @@ export class ArkadeWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter
   /** The `@arkade-os/sdk` Wallet. Built here, not reached into. */
   private wallet: any = null
 
+  private intentsConfigured = false
+
   /** Lightning over Arkade Intents for this connection. */
   private intents: ArkadeIntentsLightning | null = null
 
@@ -190,17 +193,16 @@ export class ArkadeWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter
    * is awaited, same order as the base: a dispose that throws must not leave a
    * live wallet behind a `connected: false` flag.
    */
-  async disconnect(): Promise<void> {
+  protected override async releaseSession(): Promise<void> {
     const wallet = this.wallet
-    const intents = this.intents
+    this.intents?.stop()
     this.intents = null
-    intents?.stop()
-    if (intents) await arkadeIntentsClientManager.dispose()
     this.wallet = null
     this.arkInfo = null
     this.connected = false
     this.mnemonic = null
 
+    if (wallet) await arkadeIntentsClientManager.disposeFor(wallet)
     await wallet?.dispose?.()
   }
 
@@ -222,9 +224,16 @@ export class ArkadeWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter
     } catch (error) {
       throw new ProtocolError((error as Error).message, 'ARKADE', 'CONFIG')
     }
-    await this.releasePreviousConnection()
-    this.mnemonic = cfg.mnemonic
-    this.network = cfg.network ?? 'mainnet'
+    await this.openConnection((attempt) => this.openWallet(cfg, derivation, attempt))
+    if (this.intentsConfigured) await this.intents?.start()
+  }
+
+  private async openWallet(
+    cfg: ArkadeAdapterConfig,
+    derivation: ArkadeDerivation,
+    attempt: ConnectionAttempt,
+  ): Promise<void> {
+    const network = cfg.network ?? 'mainnet'
     // Accept an explicit `arkadeConfig` passthrough OR the native adapter's flat
     // fields, so hosts can switch adapters without reshaping their connect config.
     // Settings may arrive at the top level or nested under `arkadeConfig`;
@@ -236,11 +245,11 @@ export class ArkadeWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter
     }
 
     // @ts-ignore — optional peer, resolved at runtime in the consuming app.
-    this.arkSdk = await loadWdkModule('@arkade-os/sdk', () => import('@arkade-os/sdk'))
+    const arkSdk = await loadWdkModule('@arkade-os/sdk', () => import('@arkade-os/sdk'))
 
-    const created = await createArkadeSdkWallet(this.arkSdk, {
+    const created = await createArkadeSdkWallet(arkSdk, {
       secret: cfg.mnemonic,
-      network: this.network,
+      network,
       accountIndex: cfg.accountIndex ?? 0,
       derivation,
       arkServerUrl,
@@ -251,27 +260,38 @@ export class ArkadeWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter
       storage: flat.storage as { walletRepository: unknown; contractRepository: unknown } | undefined,
       eventSource: flat.eventSource,
     })
-    this.wallet = created.wallet
+    const wallet = created.wallet
+    attempt.onAbandon(() => wallet.dispose?.())
+    attempt.assertCurrent()
+    const arkInfo = await wallet.arkProvider.getInfo()
+    attempt.assertCurrent()
+
+    this.arkSdk = arkSdk
+    this.wallet = wallet
+    this.arkInfo = arkInfo
+    this.mnemonic = cfg.mnemonic
+    this.network = network
     this.storagePersistent = created.storagePersistent
     this.delegationEnabled = created.delegationEnabled
     this.delegatorUrl = flat.delegatorUrl as string | undefined
     this.eventSourceAvailable = created.eventSourceAvailable
     if (!this.eventSourceAvailable) console.warn(`[ArkadeWdkAdapter] ${EVENT_SOURCE_MISSING_REASON}`)
 
-    this.arkInfo = await this.wallet.arkProvider.getInfo()
-
     const intentsConfig = flat.intents as ArkadeIntentsConfig | undefined
-    const wallet = this.wallet
     this.intents = new ArkadeIntentsLightning({
       config: intentsConfig ?? {},
       getWallet: () => wallet,
-      getNetwork: async () => String(this.arkInfo?.network ?? ''),
+      getNetwork: async () => String(arkInfo?.network ?? ''),
       arkServerUrl: String(arkServerUrl ?? ''),
-      fund: async (address, amount) => String(await this.rawWallet.send({ address, amount })),
+      fund: async (address, amount) => {
+        // Fund from the wallet that approved the quote, never a later one.
+        if (this.wallet !== wallet) throw sessionSupersededError('ARKADE')
+        return String(await wallet.send({ address, amount }))
+      },
     })
 
+    this.intentsConfigured = Boolean(intentsConfig)
     this.connected = true
-    if (intentsConfig) await this.intents.start()
   }
 
   /** False when the runtime has no `EventSource`; see `lib/arkade-eventsource`. */

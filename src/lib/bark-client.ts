@@ -63,6 +63,8 @@ export interface BarkClient {
    */
   initialize(config: BarkConfig): Promise<WalletSessionToken | null>
   dispose(): Promise<void>
+  /** Supersede the open behind `pending`, unless a newer one replaced it. */
+  cancelInitialize?(pending: Promise<WalletSessionToken | null>): Promise<void>
   isInitialized(): boolean
   /** True only while `token` identifies the wallet installed right now. */
   ownsSession(token: WalletSessionToken | null | undefined): boolean

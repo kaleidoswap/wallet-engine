@@ -111,6 +111,11 @@ class SparkClientManager {
     )
   }
 
+  /** Tear down the initialization behind `pending`, unless a newer one replaced it. */
+  async cancelInitialize(pending: Promise<WalletSessionToken | null>): Promise<void> {
+    if (this.session.isPending(WALLET_SLOT, pending)) await this.disconnect()
+  }
+
   private async _doInitialize(
     config: SparkConfig,
     attempt: SessionAttempt,

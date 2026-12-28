@@ -32,6 +32,13 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
   `req-` on the parameters it supports, and returns null for a URI that
   requires any other parameter or repeats `amount`. The router offers no route
   for such a URI.
+- `disconnect()` cancels a `connect()` still in progress, which then rejects,
+  and overlapping `connect()` calls keep only the latest. A session's invoice
+  lookups, caches and swap funding are dropped with it.
+
+### Fixed
+
+- `ArkadeAdapter` uses the configured `eventSource`.
 
 ## [1.0.0-beta.118] - 2026-12-23
 

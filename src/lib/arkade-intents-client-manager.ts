@@ -90,6 +90,8 @@ class ArkadeIntentsClientManager {
   #venueStore: unknown = null;
   /** The wallet whose signing capability the live venue holds. */
   #venueWallet: IWallet | null = null;
+  /** The wallet of the latest initialization, for `disposeFor` while it is pending. */
+  #pendingWallet: IWallet | null = null;
   private transport: unknown = null;
   /** Bind fund-moving venue operations to the wallet that initialized them. */
   private readonly session = new WalletSessionGuard({ name: "ArkadeIntentsClientManager" });
@@ -98,6 +100,7 @@ class ArkadeIntentsClientManager {
   async initialize(wallet: IWallet, options: ArkadeIntentsInitOptions): Promise<void> {
     if (!wallet) throw new Error("Arkade Intents requires a connected wallet");
     if (this.isInitialized(wallet)) return;
+    this.#pendingWallet = wallet;
     if (this.#venue) {
       this.releaseVenue(this.#venue);
     }
@@ -157,7 +160,13 @@ class ArkadeIntentsClientManager {
     return this.#venue && this.#venueWallet === wallet ? this.#venueStore : null;
   }
 
+  /** Dispose the venue, or its pending initialization, only when it is this wallet's. */
+  async disposeFor(wallet: IWallet): Promise<void> {
+    if (this.#venueWallet === wallet || this.#pendingWallet === wallet) await this.dispose();
+  }
+
   async dispose(): Promise<void> {
+    this.#pendingWallet = null;
     this.session.invalidate();
     if (!this.#venue && !this.transport) return;
     // The venue holds no timers or sockets; the transport may (a Nostr

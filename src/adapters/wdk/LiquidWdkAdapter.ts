@@ -34,7 +34,7 @@ import {
 import { getCapabilities } from '../../capabilities'
 import { PROTOCOL_OPERATIONS, type ProtocolCapability } from '../../capabilities/operations'
 import { loadWdkModule, resolveWdkModuleName } from './moduleLoader'
-import { BaseWdkAdapter } from './BaseWdkAdapter'
+import { BaseWdkAdapter, type ConnectionAttempt } from './BaseWdkAdapter'
 
 // Re-exported from the neutral constants module so core (disclosure) never has
 // to import this adapter to reach the asset id.
@@ -244,16 +244,19 @@ export class LiquidWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter
     if (!cfg.mnemonic) {
       throw new ProtocolError('LiquidWdkAdapter requires a mnemonic', 'LIQUID', 'CONFIG')
     }
-    await this.releasePreviousConnection()
-    this.network = cfg.network ?? 'mainnet'
+    await this.openConnection((attempt) => this.openWallet(cfg, attempt))
+  }
+
+  private async openWallet(cfg: LiquidAdapterConfig, attempt: ConnectionAttempt): Promise<void> {
+    const network = cfg.network ?? 'mainnet'
     // @ts-ignore — declared as a workspace/optional dep; resolved at runtime.
     const mod = await loadWdkModule(
       resolveWdkModuleName(LIQUID_MODULE, LEGACY_LIQUID_MODULES),
       () => import('@kaleidoswap/wdk-wallet-liquid'),
     )
     const LiquidWalletManager = mod.default ?? mod
-    this.manager = new LiquidWalletManager(cfg.mnemonic, {
-      network: LIQUID_NETWORK_MAP[this.network] ?? 'mainnet',
+    const manager = new LiquidWalletManager(cfg.mnemonic, {
+      network: LIQUID_NETWORK_MAP[network] ?? 'mainnet',
       esploraUrl: cfg.esploraUrl,
       waterfalls: cfg.waterfalls,
       allowDefaultEsploraFallback: cfg.allowDefaultEsploraFallback,
@@ -261,7 +264,13 @@ export class LiquidWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter
       onWarning: cfg.onWarning,
       secretsStore: cfg.secretsStore,
     })
-    this.account = await this.manager.getAccount(cfg.accountIndex ?? 0)
+    attempt.onAbandon(() => manager.dispose?.())
+    const account = await manager.getAccount(cfg.accountIndex ?? 0)
+    attempt.onAbandon(() => account?.dispose?.())
+    attempt.assertCurrent()
+    this.manager = manager
+    this.account = account
+    this.network = network
     this.connected = true
   }
 
@@ -271,7 +280,7 @@ export class LiquidWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter
    * its wasm objects until it has its txid; disposing them under it would
    * either abort the worker or lose a transaction that did go out.
    */
-  async disconnect(): Promise<void> {
+  protected override async releaseSession(): Promise<void> {
     this.closing = true
     this.connected = false
     try {
@@ -279,7 +288,7 @@ export class LiquidWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter
         () => undefined,
         () => undefined,
       )
-      await super.disconnect()
+      await super.releaseSession()
     } finally {
       this.policyAsset = null
       this.firstSeenAt.clear()
@@ -726,14 +735,16 @@ export class LiquidWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter
 
   private async getPolicyAsset(): Promise<string> {
     if (this.policyAsset) return this.policyAsset
+    const account = this.account
     let policy = ''
     try {
-      const info = await this.account.getNetworkInfo()
+      const info = await account.getNetworkInfo()
       policy = info?.policy_asset ?? ''
     } catch {
       /* network info unavailable — return '' and leave uncached so it retries */
     }
-    if (policy) this.policyAsset = policy // only cache a real value
+    // Only cache a real value, and only for the session it was read from.
+    if (policy && this.account === account) this.policyAsset = policy
     return policy
   }
 

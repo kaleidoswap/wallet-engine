@@ -17,7 +17,12 @@ import {
   invalidateArkadeSnapshotCache,
 } from "../lib/arkade-snapshot-cache";
 import { arkadeClientManager } from "../lib/arkade-client-manager";
-import { assertOwnedSession, type WalletSessionToken } from "../lib/wallet-session";
+import {
+  SharedClientConnection,
+  assertOwnedSession,
+  sessionSupersededError,
+  type WalletSessionToken,
+} from "../lib/wallet-session";
 import { arkadeIntentsClientManager } from "../lib/arkade-intents-client-manager";
 import { cleanupLegacyArkadeSwapsDb } from "../lib/legacy-arkade-swaps-cleanup";
 import {
@@ -119,6 +124,12 @@ export class ArkadeAdapter implements IProtocolAdapter {
    * closed instead of spending from the replacement.
    */
   private session: WalletSessionToken | null = null;
+  private readonly connection = new SharedClientConnection({
+    ownsSession: (token) => arkadeClientManager.ownsSession(token),
+    release: () => arkadeClientManager.disconnect(),
+    cancelInitialize: (pending) => arkadeClientManager.cancelInitialize(pending),
+  });
+  private connectAttempt = 0;
   private assetDetailsCache = new Map<string, Record<string, unknown> | null>();
   private intents: ArkadeIntentsLightning | null = null;
   private arkNetwork: string | null = null;
@@ -140,42 +151,46 @@ export class ArkadeAdapter implements IProtocolAdapter {
     // The singleton tears the previous wallet down before it opens the new one,
     // so drop the previous binding and its secret first: a failed re-connect
     // must leave nothing this adapter could still sign with.
-    this.session = null;
-    this.config = null;
+    const attempt = ++this.connectAttempt;
+    const replaced = arkadeClientManager.ownsSession(this.session);
+    this.clearSession();
+    let session: WalletSessionToken | null = null;
     try {
-      const session = await arkadeClientManager.initialize(arkadeConfig);
-      if (!session) {
-        throw new Error("wallet initialization was superseded by a teardown; nothing was installed");
-      }
+      // The previous wallet's venue must not outlive it. Not awaited: a
+      // disconnect() must not slip in before open() starts tracking.
+      if (replaced) void arkadeIntentsClientManager.dispose();
+      session = await this.connection.open(() => arkadeClientManager.initialize(arkadeConfig));
+      const installed = session;
       this.session = session;
       this.config = arkadeConfig;
-      this.assetDetailsCache.clear();
       log.info("[ArkadeAdapter] Connected to Arkade successfully");
 
       // Boltz swaps are retired; drop their store unless it still tracks funds.
       void cleanupLegacyArkadeSwapsDb();
 
-      this.arkNetwork = null;
-      this.intents = new ArkadeIntentsLightning({
+      const intents = new ArkadeIntentsLightning({
         config: arkadeConfig.intents ?? {},
         getWallet: () => this.wallet(),
         getNetwork: () => this.getArkNetwork(),
         arkServerUrl: arkadeConfig.arkServerUrl,
-        fund: async (address, amount) =>
-          String((await this.sendBtcOnchain({ address, amount })).txid ?? ""),
+        fund: async (address, amount) => {
+          // Fund from the wallet that approved the quote, never a later one.
+          if (this.session !== installed) throw sessionSupersededError("ARKADE");
+          return String((await this.sendBtcOnchain({ address, amount })).txid ?? "");
+        },
       });
+      this.intents = intents;
       // Opt-in: a host that wires its own venue still gets the Lightning paths.
-      if (arkadeConfig.intents) await this.intents.start();
+      if (arkadeConfig.intents) await intents.start();
+      if (this.session !== installed) throw sessionSupersededError("ARKADE");
     } catch (error: unknown) {
       // Fail closed: no config to sign with, no Intents venue, and no wallet
-      // left live for an adapter that reports its connect() as failed.
-      this.config = null;
-      this.intents?.stop();
-      this.intents = null;
-      if (arkadeClientManager.ownsSession(this.session)) {
-        await arkadeClientManager.disconnect();
+      // left live for an adapter that reports its connect() as failed. A later
+      // connect() on this instance keeps what it installed.
+      if (attempt === this.connectAttempt) {
+        this.clearSession();
+        if (arkadeClientManager.ownsSession(session)) await arkadeClientManager.disconnect();
       }
-      this.session = null;
       const msg = error instanceof Error ? error.message : String(error);
       throw new ConnectionError(`Failed to connect to Arkade: ${msg}`, "ARKADE");
     }
@@ -190,17 +205,24 @@ export class ArkadeAdapter implements IProtocolAdapter {
     // Close the Intents transport first so it never uses the wallet after
     // teardown. Defensive: Intents is host-initialized, so this no-ops when the
     // host never wired it.
-    this.intents?.stop();
-    this.intents = null;
     const owned = arkadeClientManager.ownsSession(this.session);
-    this.session = null;
-    this.config = null;
-    this.assetDetailsCache.clear();
+    this.clearSession();
+    const cancelled = this.connection.cancel();
     if (owned) {
       await arkadeIntentsClientManager.dispose();
       await arkadeClientManager.disconnect();
     }
+    await cancelled;
     log.info("[ArkadeAdapter] Disconnected from Arkade");
+  }
+
+  private clearSession(): void {
+    this.intents?.stop();
+    this.intents = null;
+    this.session = null;
+    this.config = null;
+    this.arkNetwork = null;
+    this.assetDetailsCache = new Map();
   }
 
   isConnected(): boolean {

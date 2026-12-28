@@ -9,7 +9,7 @@ import { classifyDestination } from '../router/destination.js'
 
 import { IProtocolAdapter, type ProtocolConfig } from './IProtocolAdapter'
 import type { BarkClient, BarkWalletPort } from '../lib/bark-client.js'
-import { sessionSupersededError, type WalletSessionToken } from '../lib/wallet-session.js'
+import { SharedClientConnection, sessionSupersededError, type WalletSessionToken } from '../lib/wallet-session.js'
 import { decodeBolt11Invoice, validateBolt11Invoice } from '../lib/bolt11'
 import { applyTransactionFilter } from '../lib/transaction-filter'
 import { PROTOCOL_OPERATIONS } from '../capabilities/operations'
@@ -89,7 +89,16 @@ export class BaseBarkAdapter implements IProtocolAdapter {
    */
   private session: WalletSessionToken | null = null
 
-  constructor(private readonly client: BarkClient) {}
+  private readonly connection: SharedClientConnection
+  private connectAttempt = 0
+
+  constructor(private readonly client: BarkClient) {
+    this.connection = new SharedClientConnection({
+      ownsSession: (token) => client.ownsSession(token),
+      release: () => client.dispose(),
+      cancelInitialize: async (pending) => client.cancelInitialize?.(pending),
+    })
+  }
 
   // ==========================================================================
   // Connection
@@ -104,15 +113,13 @@ export class BaseBarkAdapter implements IProtocolAdapter {
       throw new ConnectionError('arkServerUrl is required for a bark wallet', 'BARK')
     }
     // Drop the previous binding before the client replaces the wallet.
+    const attempt = ++this.connectAttempt
     this.session = null
     try {
-      const session = await this.client.initialize(barkConfig)
-      if (!session) {
-        throw new Error('wallet open was superseded by a teardown; nothing was installed')
-      }
-      this.session = session
+      this.session = await this.connection.open(() => this.client.initialize(barkConfig))
       log.info('[BarkAdapter] Connected')
     } catch (error) {
+      if (attempt === this.connectAttempt) this.session = null
       const message = error instanceof Error ? error.message : String(error)
       throw new ConnectionError(`Failed to connect Bark wallet: ${message}`, 'BARK')
     }
@@ -124,8 +131,10 @@ export class BaseBarkAdapter implements IProtocolAdapter {
    * not tear down the wallet another instance now owns.
    */
   async disconnect(): Promise<void> {
+    const cancelled = this.connection.cancel()
     if (!this.client.ownsSession(this.session)) {
       this.session = null
+      await cancelled
       return
     }
     // A failed close keeps the wallet (and so this binding) so a retry can

@@ -6,7 +6,7 @@ import { IProtocolAdapter, type ProtocolConfig } from "./IProtocolAdapter";
 import { log } from "../lib/log";
 import { isBtcAssetId } from "../lib/asset-id";
 import { kaleidoClientManager } from "../lib/kaleido-client-manager";
-import { assertOwnedSession, type WalletSessionToken } from "../lib/wallet-session";
+import { assertOwnedSession, sessionSupersededError, type WalletSessionToken } from "../lib/wallet-session";
 import {
   KaleidoError,
   APIError,
@@ -86,6 +86,7 @@ export class RgbAdapter implements IProtocolAdapter {
    * closed instead of spending through the replacement node.
    */
   private session: WalletSessionToken | null = null;
+  private connectAttempt = 0;
   private swapStore: KaleidoswapSwapStore | null = null;
   private swapStoreIdentity: string | null = null;
   /** Hot cache only; durable records are authoritative across restarts. */
@@ -116,9 +117,9 @@ export class RgbAdapter implements IProtocolAdapter {
     );
 
     // Drop the previous binding before the singleton replaces the client.
-    this.connected = false;
-    this.session = null;
-    this.config = null;
+    const attempt = ++this.connectAttempt;
+    this.clearSession();
+    let installed: WalletSessionToken | null = null;
     try {
       // Initialize Kaleido SDK client (maker URL is optional, transport-independent)
       const session = kaleidoClientManager.initialize({
@@ -132,6 +133,7 @@ export class RgbAdapter implements IProtocolAdapter {
       if (!session) {
         throw new Error("client initialization installed nothing");
       }
+      installed = session;
       this.session = session;
 
       const client = this.nodeClient();
@@ -148,6 +150,8 @@ export class RgbAdapter implements IProtocolAdapter {
         throw httpErr;
       }
 
+      // A disconnect() or a later connect() during the handshake wins.
+      if (this.session !== session) throw sessionSupersededError("RGB_LN");
       this.config = rgbConfig;
       this.connected = true;
 
@@ -171,10 +175,8 @@ export class RgbAdapter implements IProtocolAdapter {
       // Revoke the initialized node client when its connection handshake fails —
       // but only the one this attempt installed, never a client a later
       // connect() on another instance now owns.
-      this.connected = false;
-      this.config = null;
-      if (kaleidoClientManager.ownsSession(this.session)) kaleidoClientManager.reset();
-      this.session = null;
+      if (kaleidoClientManager.ownsSession(installed)) kaleidoClientManager.reset();
+      if (attempt === this.connectAttempt) this.clearSession();
       const msg = error instanceof Error ? error.message : String(error);
       log.error(`[RgbAdapter] connect() failed: ${msg}`);
       throw new ConnectionError(
@@ -192,14 +194,18 @@ export class RgbAdapter implements IProtocolAdapter {
    */
   async disconnect(): Promise<void> {
     const owned = kaleidoClientManager.ownsSession(this.session);
+    this.clearSession();
+    if (owned) kaleidoClientManager.reset();
+    log.info("[RgbAdapter] Disconnected");
+  }
+
+  private clearSession(): void {
     this.connected = false;
     this.session = null;
     this.config = null;
     this.swapStore = null;
     this.swapStoreIdentity = null;
     this.swapAccessTokens.clear();
-    if (owned) kaleidoClientManager.reset();
-    log.info("[RgbAdapter] Disconnected");
   }
 
   isConnected(): boolean {
