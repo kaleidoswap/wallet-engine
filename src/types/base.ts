@@ -268,8 +268,8 @@ export interface QuoteRequest {
   toAmount?: number
   /**
    * The most the caller will give, in the units of `fromAmount`. A quote above
-   * it is refused. Without it, a request by `toAmount` alone sets no limit on
-   * the returned `fromAmount`: show that to the user before `executeSwap`.
+   * it is refused. Required when the request names only `toAmount`, which sets no
+   * limit on the input by itself.
    */
   maxFromAmount?: number
 }

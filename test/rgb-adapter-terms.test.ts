@@ -87,8 +87,8 @@ describe('swap quote terms', () => {
 
   it('bind a requested output amount, with or without an input amount', () => {
     const pair = { fromAsset: 'btc', toAsset: 'rgb:usdt' }
-    expect(validateSwapQuoteTerms({ ...pair, toAmount: 50 }, returned)).toMatchObject({ toAmount: 50 })
-    for (const requested of [{ toAmount: 51 }, { fromAmount: 1_000, toAmount: 51 }]) {
+    expect(validateSwapQuoteTerms({ ...pair, toAmount: 50, maxFromAmount: 1_000 }, returned)).toMatchObject({ toAmount: 50 })
+    for (const requested of [{ toAmount: 51, maxFromAmount: 1_000 }, { fromAmount: 1_000, toAmount: 51 }]) {
       expect(() => validateSwapQuoteTerms({ ...pair, ...requested }, returned)).toThrow(/to-leg/)
     }
     expect(() => validateSwapQuoteTerms(pair, returned)).toThrow(/from or a to amount/)
@@ -102,6 +102,15 @@ describe('swap quote ceiling', () => {
     expect(validateSwapQuoteTerms({ ...request, maxFromAmount: 1_000 }, returned)).toMatchObject({ fromAmount: 1_000 })
     expect(() => validateSwapQuoteTerms({ ...request, maxFromAmount: 999 }, returned)).toThrow(/requested maximum/)
     expect(() => validateSwapQuoteTerms({ ...request, maxFromAmount: NaN }, returned)).toThrow(/finite/)
+  })
+
+  it('is required without an input amount, before the maker is asked', async () => {
+    const getQuote = vi.fn()
+    const adapter = connected({ maker: { getQuote } }, { makerUrl: 'https://maker-a.example' })
+    const request = { fromAsset: 'btc', toAsset: 'rgb:usdt', toAmount: 50 }
+    await expect(adapter.getSwapQuote(request)).rejects.toMatchObject({ code: 'MAX_FROM_AMOUNT_REQUIRED' })
+    await expect(adapter.getSwapQuote({ ...request, maxFromAmount: 0 })).rejects.toMatchObject({ code: 'BAD_AMOUNT' })
+    expect(getQuote).not.toHaveBeenCalled()
   })
 })
 

@@ -11,7 +11,7 @@ export interface RequestedSwapTerms {
   fromAmount?: unknown
   /** Set to fix the output instead of, or as well as, the input. */
   toAmount?: unknown
-  /** Caller's ceiling on the returned from-leg. */
+  /** Caller's ceiling on the returned from-leg. Required without `fromAmount`. */
   maxFromAmount?: unknown
 }
 
@@ -78,6 +78,25 @@ function quoteTolerance(value: number | undefined): number {
   return tolerance
 }
 
+/** Refuse a request that leaves the from-leg unbounded. Call before asking the maker. */
+export function assertSwapQuoteRequest(
+  requested: Pick<RequestedSwapTerms, 'fromAmount' | 'toAmount' | 'maxFromAmount'>,
+): void {
+  if (requested.fromAmount == null && requested.toAmount == null) {
+    throw new ProtocolError('A swap quote needs a from or a to amount', 'RGB_LN', 'BAD_AMOUNT')
+  }
+  if (requested.fromAmount == null && requested.maxFromAmount == null) {
+    throw new ProtocolError(
+      'A swap quote by toAmount alone needs maxFromAmount',
+      'RGB_LN',
+      'MAX_FROM_AMOUNT_REQUIRED',
+    )
+  }
+  if (requested.maxFromAmount != null) {
+    toPositiveBaseUnits(requested.maxFromAmount, 'requested.maxFromAmount')
+  }
+}
+
 /** Bind maker assets exactly and limit from-leg divergence to caller policy. */
 export function validateSwapQuoteTerms(
   requested: RequestedSwapTerms,
@@ -96,9 +115,7 @@ export function validateSwapQuoteTerms(
     )
   }
 
-  if (requested.fromAmount == null && requested.toAmount == null) {
-    throw new ProtocolError('A swap quote needs a from or a to amount', 'RGB_LN', 'BAD_AMOUNT')
-  }
+  assertSwapQuoteRequest(requested)
   const returnedAmount = toPositiveBaseUnits(returned.fromAmount, 'quote.fromAmount')
   const toAmount = toPositiveBaseUnits(returned.toAmount, 'quote.toAmount')
   const toleranceBps = quoteTolerance(maxQuoteSlippageBps)

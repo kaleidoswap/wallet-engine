@@ -16,12 +16,14 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 - `decodePsbtMeta` also returns every output (amount, script and, when a network
   is given, address), the input and output totals, the fee, and whether the PSBT
   proves the input amounts (`inputAmountsVerified`).
-- `QuoteRequest.maxFromAmount` (optional) refuses a quote above that input.
+- `QuoteRequest.maxFromAmount` refuses a quote above that input.
 - `RgbLibWasmAdapter.hasUnsavedState()` tells whether the last change reached
   storage; `persistState()` writes it again.
 
 ### Changed
 
+- **Breaking:** a swap quote requested by `toAmount` alone requires
+  `maxFromAmount` (`MAX_FROM_AMOUNT_REQUIRED`).
 - **Breaking:** chain swap creation requires a source-chain `refundAddress`.
   Older records need an explicit source address before refunding.
 - Payment limits include the Lightning funding fee budget on Arkade and Spark.

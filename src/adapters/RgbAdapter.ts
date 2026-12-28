@@ -52,7 +52,7 @@ import {
 import { RgbConfig } from "../types/rgb";
 import { PROTOCOL_OPERATIONS } from "../capabilities/operations";
 import { resolveRgbFeeRatePolicy, type FeeUrgency } from "../lib/rgb-fee-policy";
-import { toSwapAmount, validateSwapQuoteTerms, verifySwapstring } from "../lib/swap-money";
+import { assertSwapQuoteRequest, toSwapAmount, validateSwapQuoteTerms, verifySwapstring } from "../lib/swap-money";
 import { mapPaymentStatus, mapSwapStatus } from "../lib/rgb-helpers";
 import { roundedMsatToSat, toSafeAmountNumber } from "../lightning/amounts";
 import { decodeBolt11, decodeBolt11Invoice } from "../lib/bolt11";
@@ -1062,6 +1062,7 @@ export class RgbAdapter implements IProtocolAdapter {
         "MAKER_NOT_CONFIGURED",
       );
     }
+    assertSwapQuoteRequest(request);
 
     try {
       const client = this.nodeClient();
