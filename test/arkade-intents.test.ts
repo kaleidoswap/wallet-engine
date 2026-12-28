@@ -170,6 +170,24 @@ describe('ArkadeIntentsStore scoping', () => {
     expect(await b.get('rfq-b')).toMatchObject({ legacyAdopted: true })
   })
 
+  it('adopts the funding markers of its own records, also after the records were adopted', async () => {
+    const storage = new MemoryStorage()
+    const legacy = new ArkadeIntentsStore(storage)
+    for (const [id, key] of [['rfq-a', 'aa'], ['rfq-b', 'bb']]) {
+      await legacy.put({ ...owned(id, 'sender', key.repeat(32)), phase: 'prepared' })
+      await legacy.setFundingMarker(id, { startedAt: 1, fundingTxid: `tx-${id}` })
+    }
+    const a = new ArkadeIntentsStore(storage, scopeA)
+    await a.put({ ...(await legacy.get('rfq-a'))!, legacyAdopted: true })
+    await storage.set(`arkade:intents:mutinynet:${'aa'.repeat(32)}:legacy-adopted`, '1')
+    await a.adoptLegacy()
+    expect(await a.listFundingMarkers()).toEqual(new Map([['rfq-a', { startedAt: 1, fundingTxid: 'tx-rfq-a' }]]))
+    // Once: a marker settled since then does not come back.
+    await a.removeFundingMarker('rfq-a')
+    await a.adoptLegacy()
+    expect(await a.getFundingMarker('rfq-a')).toBeUndefined()
+  })
+
   it('claims a funding marker only when none exists, under the given lock', async () => {
     const store = new ArkadeIntentsStore(new MemoryStorage(), scopeA)
     const names: string[] = []

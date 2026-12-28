@@ -591,6 +591,8 @@ export class ArkadeIntentsLightning {
     const venue = await this.venue()
     const existing = await this.existingSwapFor(facts, opts)
     if (existing) return existing
+    // Refuses an unusable limit before the solver ties a swap to this payment hash.
+    const maxFeeSats = this.feeCeiling(facts.amountSats, opts.maxFeeSats)
     await this.checkCardLimits(facts.amountSats)
     let prepared: Record<string, any>
     try {
@@ -611,7 +613,6 @@ export class ArkadeIntentsLightning {
     const store = await this.store()
     await store.linkPaymentHash(facts.paymentHash, id)
     const feeSats = fundAmountSats - toAmount
-    const maxFeeSats = this.feeCeiling(facts.amountSats, opts.maxFeeSats)
     const quote: ArkadeLightningSendQuote = {
       id,
       invoice: facts.raw,
@@ -795,6 +796,16 @@ export class ArkadeIntentsLightning {
     // Persisted before anything moves: from here on this quote counts as funded.
     const claimed = await store.claimFundingMarker(id, { startedAt }, this.deps.fundingLock)
     if (claimed) return this.alreadyClaimed(venue, store, record, claimed)
+    // Another context may have finished this swap, and dropped its marker, since the read above.
+    const current = await store.get(id)
+    if (current?.phase !== 'prepared') {
+      await store.removeFundingMarker(id)
+      throw new ProtocolError(
+        `Arkade Intents swap ${id} is already ${current?.phase ?? 'gone'}; it is not funded again`,
+        'ARKADE',
+        'QUOTE_USED',
+      )
+    }
     let fundingTxid: string
     try {
       if (arkadeIntentsClientManager.getVenue(this.wallet()) !== venue) {
@@ -1058,12 +1069,14 @@ export class ArkadeIntentsLightning {
       case 'prepared':
       case 'cancelled': {
         const marker = await store.getFundingMarker(id)
-        if (!marker) {
+        // A cancelled send may have been funded after its marker was dropped.
+        const fundedLate = !marker && before.phase === 'cancelled' && (await this.lockupFunded(before))
+        if (!marker && !fundedLate) {
           throw new ProtocolError('This swap was never funded; there is nothing to refund', 'ARKADE', 'NOTHING_TO_REFUND')
         }
-        if (marker.fundingTxid) {
+        if (fundedLate || marker?.fundingTxid) {
           // Funded, but the venue never learned it: track it before refunding.
-          before = { ...before, phase: 'funded', fundingTxid: marker.fundingTxid }
+          before = { ...before, phase: 'funded', ...(marker?.fundingTxid ? { fundingTxid: marker.fundingTxid } : {}) }
           await store.put(before)
         }
         // Without a txid the funding call failed midway; the venue's refund

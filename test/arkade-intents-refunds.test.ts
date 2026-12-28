@@ -147,7 +147,7 @@ function setup(over: Partial<World> = {}, storage = memoryStorage()) {
       now: () => world.now,
       store,
     })
-  return { world, store, venue, fund, intents: make(), make }
+  return { world, store, venue, fund, owner, intents: make(), make }
 }
 
 async function funded(s: ReturnType<typeof setup>, invoice = INV_5000) {
@@ -286,6 +286,37 @@ describe('Ark -> LN refunds', () => {
     await expect(quoted.intents.refundSend(q3.id)).rejects.toMatchObject({ code: 'NOTHING_TO_REFUND' })
     expect(quoted.venue.refundSend).not.toHaveBeenCalled()
     await expect(quoted.intents.refundSend('nope')).rejects.toMatchObject({ code: 'SWAP_NOT_FOUND' })
+  })
+
+  it('refunds a cancelled send whose lockup turns out to be funded', async () => {
+    const s = setup()
+    const q = await s.intents.quoteSend(INV_5000)
+    await s.store.put({ ...(await s.store.get(q.id))!, phase: 'cancelled', swapPkScriptHex: '5120aa' })
+    s.world.now = LOCKTIME + 1
+    let vtxos: unknown[] = []
+    Object.assign(s.owner, { indexerProvider: { getVtxos: async () => ({ vtxos }) } })
+    await expect(s.intents.refundSend(q.id)).rejects.toMatchObject({ code: 'NOTHING_TO_REFUND' })
+    vtxos = [{}]
+    await expect(s.intents.refundSend(q.id)).resolves.toMatchObject({ status: 'refunded' })
+  })
+
+  it('does not fund a quote that another context finished meanwhile', async () => {
+    const s = setup()
+    const q = await s.intents.quoteSend(INV_5000)
+    const claim = s.store.claimFundingMarker.bind(s.store)
+    vi.spyOn(s.store, 'claimFundingMarker').mockImplementation(async (...args) => {
+      await s.store.put({ ...(await s.store.get(q.id))!, phase: 'settled' })
+      return claim(...args)
+    })
+    await expect(s.intents.executeSend(q.id)).rejects.toMatchObject({ code: 'QUOTE_USED' })
+    expect(s.fund).not.toHaveBeenCalled()
+    expect(await s.store.getFundingMarker(q.id)).toBeUndefined()
+  })
+
+  it('asks the solver for nothing when the fee limit is unusable', async () => {
+    const s = setup()
+    await expect(s.intents.quoteSend(INV_5000, { maxFeeSats: -1 })).rejects.toThrow(/maxFeeSats/)
+    expect(s.venue.prepareLightningSend).not.toHaveBeenCalled()
   })
 
   it('(g) underpaid lockup: the solver never pays, and the refund returns what is there', async () => {
