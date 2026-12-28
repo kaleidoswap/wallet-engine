@@ -636,14 +636,17 @@ export class ProtocolManager {
   }
 
   async payKeysend(request: KeysendRequest): Promise<PaymentResult> {
+    // Pin the request and adapter that policy evaluates to the ones that pay.
+    request = { ...request }
+    const adapter = this.getActiveAdapterUnchecked()
     // keysend amount is in msat; policy limits are in sats. An attached RGB
     // asset is authorised on its own, in base units (finding 15).
     this.enforce('keysend', {
+      protocol: adapter.protocolName,
       amountSat: Math.ceil(request.amount / 1000),
       destination: request.pubkey,
       ...(this.policy ? normalizeAssetTerms(request) : {}),
     })
-    const adapter = this.getActiveAdapterUnchecked()
     if (!adapter.payKeysend) {
       throw new ProtocolError(
         'Keysend not supported by active protocol',
@@ -677,8 +680,14 @@ export class ProtocolManager {
 
   /** Sign a PSBT through the same policy boundary as every other signing op. */
   async signPsbt(psbtHex: string): Promise<{ psbt: string; unchanged: boolean }> {
-    this.enforce('signPsbt')
     const adapter = this.getActiveAdapterUnchecked()
+    let amountSat: number | undefined
+    if (this.policy) {
+      // The input total bounds what a signature can spend, change included.
+      const { decodePsbtMeta } = await import('../lib/psbt-signer')
+      amountSat = decodePsbtMeta(psbtHex).totalInputSat
+    }
+    this.enforce('signPsbt', { protocol: adapter.protocolName, amountSat })
     if (typeof adapter.signPsbt !== 'function') {
       throw new ProtocolError(
         'PSBT signing not supported by active protocol',

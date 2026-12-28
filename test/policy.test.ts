@@ -205,3 +205,45 @@ describe('enforcePolicy', () => {
     }
   })
 })
+
+describe('grant protocol scope', () => {
+  const p: SigningPolicy = {
+    mode: 'deny',
+    grants: [{ id: 'g', operations: ['send'], protocols: ['SPARK'] }],
+  }
+
+  it('denies a request that names no protocol', () => {
+    expect(evaluatePolicy({ operation: 'send', grantId: 'g', amountSat: 1 }, p)).toMatchObject({
+      allowed: false,
+      code: 'PROTOCOL_NOT_GRANTED',
+    })
+  })
+})
+
+describe('grant destination kinds for payment URIs', () => {
+  const p: SigningPolicy = {
+    mode: 'deny',
+    grants: [{ id: 'g', operations: ['send'], allowedDestinationKinds: ['BIP21', 'BTC_ONCHAIN'] }],
+  }
+  const decide = (destination: string) => evaluatePolicy({ operation: 'send', grantId: 'g', destination }, p)
+
+  it('checks the kind of the value in the URI path', () => {
+    expect(decide('bitcoin:bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4').allowed).toBe(true)
+    expect(decide('bitcoin:lnbc1pexample')).toMatchObject({ code: 'DEST_KIND_NOT_ALLOWED' })
+  })
+
+  it('denies a URI with an unsupported required parameter', () => {
+    expect(decide('bitcoin:bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4?req-foo=1')).toMatchObject({
+      code: 'DEST_KIND_NOT_ALLOWED',
+    })
+  })
+
+  it('checks rails given under uppercase or required keys', () => {
+    expect(decide('bitcoin:bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4?LIGHTNING=lnbc1pexample')).toMatchObject({
+      code: 'DEST_KIND_NOT_ALLOWED',
+    })
+    expect(decide('bitcoin:bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4?req-lightning=lnbc1pexample')).toMatchObject({
+      code: 'DEST_KIND_NOT_ALLOWED',
+    })
+  })
+})

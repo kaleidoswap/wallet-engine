@@ -270,13 +270,14 @@ describe('createSwap', () => {
     installFakeSdk(withRefundTimeout(far))
     await expect(makeSwap().createSwap(PARAMS)).resolves.toBeDefined()
 
+    const mainnet = { ...PARAMS, refundAddress: BTC_MAINNET_ADDRESS }
     installFakeSdk(withRefundTimeout(far))
     ;(boltzSwapClientManager as any).config = { network: 'mainnet' }
-    await expect(makeSwap().createSwap(PARAMS)).rejects.toThrow(/refund timeout/i)
+    await expect(makeSwap().createSwap(mainnet)).rejects.toThrow(/refund timeout/i)
 
     installFakeSdk(withRefundTimeout(900n + 2016n))
     ;(boltzSwapClientManager as any).config = { network: 'mainnet' }
-    await expect(makeSwap().createSwap(PARAMS)).resolves.toBeDefined()
+    await expect(makeSwap().createSwap(mainnet)).resolves.toBeDefined()
   })
 
   it('persists the record before returning it', async () => {

@@ -1,4 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
+import { Transaction, p2wpkh } from '@scure/btc-signer'
+import { bytesToHex } from '@noble/hashes/utils.js'
 import { ProtocolManager } from '../src/manager/ProtocolManager'
 import { PolicyError, type SigningPolicy } from '../src/policy'
 import { MemoAdapter } from '../examples/minimal-adapter/MemoAdapter'
@@ -229,5 +231,39 @@ describe('ProtocolManager payment selection', () => {
     expect(manager.getActiveProtocol()).toBe('RGB_LN')
     expect(sparkSend).toHaveBeenCalledOnce()
     expect(rgbSend).not.toHaveBeenCalled()
+  })
+})
+
+describe('ProtocolManager pins what the policy evaluated', () => {
+  it('pays the keysend request as it was at the call', async () => {
+    const adapter = new MemoAdapter()
+    const payKeysend = vi.fn(async (_request: { amount: number }) => ({ paymentHash: 'h', amount: 1, fee: 0, status: 'pending' as const, timestamp: 0 }))
+    Object.assign(adapter, { payKeysend })
+    const m = new ProtocolManager({ defaultProtocol: 'BTC', policy: { maxAmountSat: 10 } })
+    m.registerAdapter(adapter)
+    await m.connect('BTC', { protocol: 'BTC' })
+    let reads = 0
+    const request = { pubkey: '02'.repeat(33), get amount() { return reads++ === 0 ? 5_000 : 5_000_000 } }
+    await m.payKeysend(request)
+    expect(payKeysend.mock.calls[0][0].amount).toBe(5_000)
+  })
+
+  it('caps PSBT signing by the input total', async () => {
+    const adapter = new MemoAdapter()
+    const signPsbt = vi.fn(async (psbt: string) => ({ psbt, unchanged: false }))
+    Object.assign(adapter, { signPsbt })
+    const m = new ProtocolManager({ defaultProtocol: 'BTC', policy: { maxAmountSat: 10_000 } })
+    m.registerAdapter(adapter)
+    await m.connect('BTC', { protocol: 'BTC' })
+    const psbtOf = (amount: bigint) => {
+      const tx = new Transaction()
+      const script = p2wpkh(new Uint8Array(33).fill(2)).script
+      tx.addInput({ txid: new Uint8Array(32).fill(1), index: 0, witnessUtxo: { script, amount } })
+      tx.addOutput({ script, amount: 1_000n })
+      return bytesToHex(tx.toPSBT())
+    }
+    await expect(m.signPsbt(psbtOf(10_001n))).rejects.toMatchObject({ code: 'AMOUNT_OVER_GLOBAL_LIMIT' })
+    expect(signPsbt).not.toHaveBeenCalled()
+    await expect(m.signPsbt(psbtOf(10_000n))).resolves.toMatchObject({ unchanged: false })
   })
 })

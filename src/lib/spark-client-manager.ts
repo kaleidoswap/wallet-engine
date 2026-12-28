@@ -175,6 +175,9 @@ class SparkClientManager {
    */
   adoptExternalWallet(wallet: any, network: string): void {
     if (!wallet || this.wallet === wallet) return
+    // Pending initializations and the readonly client belong to the old wallet.
+    this.session.invalidate()
+    this.readonlyClient = null
     this.wallet = wallet
     this.config = { protocol: 'SPARK', network: network as SparkConfig['network'], mnemonic: '' }
     this.ownership.issue()

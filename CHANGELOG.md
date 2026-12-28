@@ -13,6 +13,8 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
   wallet as `ArkadeAdapter`; the default, `'WDK_COMPAT'`, is unchanged. The two
   hold separate funds, so persist the choice per wallet and give each its own
   `storage`.
+- `decodePsbtMeta` also returns every output (amount, script and, when a network
+  is given, address), the input and output totals and the fee.
 
 ### Changed
 
@@ -20,6 +22,14 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
   Older records need an explicit source address before refunding.
 - Payment limits include the Lightning funding fee budget on Arkade and Spark.
 - RGB-L1 sends and previews require exact positive safe integers in base units.
+- **Behaviour change:** a policy with `maxAmountSat` now applies to `signPsbt`,
+  against the total of the PSBT's inputs. A PSBT over the limit, or whose
+  inputs do not carry their amounts, is refused.
+- A grant with `protocols` requires the request to name one of them.
+- `parseUnifiedReceiveURI` matches parameter names case-insensitively, honours
+  `req-` on the parameters it supports, and returns null for a URI that
+  requires any other parameter or repeats `amount`. The router offers no route
+  for such a URI.
 
 ## [1.0.0-beta.118] - 2026-12-23
 

@@ -104,3 +104,12 @@ describe('resolveUnifiedSend — multi-rail BIP321', () => {
     expect(res.best).toBeNull()
   })
 })
+
+describe('unsupported required URI parameters', () => {
+  it('yields no route from either entry point', () => {
+    const uri = 'bitcoin:bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4?req-somethingnew=1'
+    const router = routerWith('RGB_LN', 'SPARK')
+    expect(router.resolveUnifiedSend(uri)).toMatchObject({ source: null, routes: [], best: null })
+    expect(router.resolveSend(uri)).toMatchObject({ routes: [], best: null })
+  })
+})

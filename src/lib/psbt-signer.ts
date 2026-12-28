@@ -10,7 +10,7 @@
  *  - Throws on malformed input so the caller can surface an error to the dApp.
  */
 
-import { Transaction } from '@scure/btc-signer'
+import { Address, NETWORK, OutScript, TEST_NETWORK, Transaction } from '@scure/btc-signer'
 import { HDKey } from '@scure/bip32'
 import { resolveWalletSeed } from './wallet-seed'
 import { hexToBytes, bytesToHex } from '@noble/hashes/utils.js'
@@ -159,23 +159,93 @@ export function finalizePsbt(psbtHex: string): { txHex: string; txid: string } {
   return { txHex: bytesToHex(rawTx), txid: tx.id }
 }
 
-/**
- * Decode a PSBT into lightweight metadata for the confirmation popup — input and
- * output counts, and estimated value transferred. Never throws.
- */
-export function decodePsbtMeta(psbtHex: string): {
+export interface PsbtOutputMeta {
+  amountSat: number
+  /** scriptPubKey hex. */
+  scriptPubKey: string
+  /** Present when `network` was given and the script has an address form. */
+  address?: string
+}
+
+export interface PsbtMeta {
   inputCount: number
   outputCount: number
   isValid: boolean
-} {
+  /** Every output, in order, without telling payments and change apart. */
+  outputs?: PsbtOutputMeta[]
+  totalOutputSat?: number
+  /** Total of the inputs. Absent when any input does not carry its amount. */
+  totalInputSat?: number
+  feeSat?: number
+}
+
+/** Amount of input `idx`, preferring the full previous transaction over the witness copy. */
+function inputAmountSat(tx: Transaction, idx: number): bigint | undefined {
+  const input = tx.getInput(idx)
+  if (input.nonWitnessUtxo && input.index != null) {
+    return input.nonWitnessUtxo.outputs[input.index]?.amount
+  }
+  return input.witnessUtxo?.amount
+}
+
+function toSafeSats(value: bigint): number | undefined {
+  return value >= 0n && value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : undefined
+}
+
+const ADDRESS_NETWORKS: Record<string, typeof NETWORK> = {
+  mainnet: NETWORK,
+  testnet: TEST_NETWORK,
+  signet: TEST_NETWORK,
+  regtest: { ...TEST_NETWORK, bech32: 'bcrt' },
+}
+
+function outputAddress(script: Uint8Array, network?: string): string | undefined {
+  const params = network ? ADDRESS_NETWORKS[network] : undefined
+  if (!params) return undefined
+  try {
+    return Address(params).encode(OutScript.decode(script))
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Decode a PSBT into the data a confirmation popup needs: counts, every output's
+ * amount and destination, and the input total and fee when the inputs carry their
+ * amounts. `network` (mainnet, testnet, signet, regtest) enables addresses.
+ * Never throws.
+ */
+export function decodePsbtMeta(psbtHex: string, network?: string): PsbtMeta {
   try {
     const bytes = hexToBytes(psbtHex)
     assertPsbtMagic(bytes)
     const tx = Transaction.fromPSBT(bytes)
+    const outputs: PsbtOutputMeta[] = []
+    let totalOut = 0n
+    for (let i = 0; i < tx.outputsLength; i++) {
+      const { amount, script } = tx.getOutput(i)
+      const amountSat = amount == null ? undefined : toSafeSats(amount)
+      if (amount == null || amountSat == null || !script) throw new Error('Incomplete PSBT output')
+      totalOut += amount
+      const address = outputAddress(script, network)
+      outputs.push({ amountSat, scriptPubKey: bytesToHex(script), ...(address ? { address } : {}) })
+    }
+    let totalIn: bigint | undefined = tx.inputsLength > 0 ? 0n : undefined
+    for (let i = 0; i < tx.inputsLength && totalIn != null; i++) {
+      const amount = inputAmountSat(tx, i)
+      totalIn = amount == null ? undefined : totalIn + amount
+    }
+    const totalOutputSat = toSafeSats(totalOut)
+    const totalInputSat = totalIn == null ? undefined : toSafeSats(totalIn)
+    const feeSat = totalIn == null ? undefined : toSafeSats(totalIn - totalOut)
     return {
       inputCount: tx.inputsLength,
       outputCount: tx.outputsLength,
       isValid: true,
+      outputs,
+      ...(totalOutputSat == null ? {} : { totalOutputSat }),
+      ...(totalInputSat == null ? {} : { totalInputSat }),
+      ...(feeSat == null ? {} : { feeSat }),
     }
   } catch {
     return { inputCount: 0, outputCount: 0, isValid: false }

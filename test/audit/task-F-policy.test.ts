@@ -145,24 +145,26 @@ describe('CrossProtocolRouter payment selection', () => {
   })
 })
 
-describe('F4: signing ops evade all spend caps', () => {
+describe('PSBT signing under a spend cap', () => {
   const policy: SigningPolicy = {
     mode: 'deny',
     maxAmountSat: 1000,
     grants: [{ id: 'g', operations: ['signPsbt'] }],
   }
-  it('evaluatePolicy allows signPsbt under a 1000-sat global cap', () => {
-    const d = evaluatePolicy({ operation: 'signPsbt', grantId: 'g' }, policy)
-    expect(d.allowed).toBe(true)
+  it('evaluatePolicy checks the PSBT input total against the cap', () => {
+    const decide = (amountSat?: number) =>
+      evaluatePolicy({ operation: 'signPsbt', grantId: 'g', amountSat }, policy)
+    expect(decide(1000).allowed).toBe(true)
+    expect(decide(1001)).toMatchObject({ allowed: false, code: 'AMOUNT_OVER_GLOBAL_LIMIT' })
+    expect(decide()).toMatchObject({ allowed: false, code: 'AMOUNT_UNKNOWN' })
   })
-  it('manager.signPsbt signs under the same capped, default-deny policy', async () => {
+  it('manager.signPsbt refuses a PSBT whose input total is unknown', async () => {
     const { adapter, state } = stubAdapter('SPARK')
     const manager = new ProtocolManager({ policy, grantId: 'g' })
     manager.registerAdapter(adapter)
     await manager.connect('SPARK', { protocol: 'SPARK' })
-    // A drain PSBT: no amount is ever extracted or compared against the cap.
-    await manager.signPsbt('70736274ff') // policy passes, adapter signs
-    expect(state.psbtsSigned).toEqual(['70736274ff'])
+    await expect(manager.signPsbt('70736274ff')).rejects.toMatchObject({ code: 'AMOUNT_UNKNOWN' })
+    expect(state.psbtsSigned ?? []).toEqual([])
   })
 })
 
