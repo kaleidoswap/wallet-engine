@@ -44,6 +44,9 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 - A swap quote is bound to `toAmount` when the request names one, and may name
   only that. Swap records carry their `maker`; a status lookup at another maker
   is refused (`SWAP_MAKER_MISMATCH`), and a finished swap stays finished.
+- Records of older releases name no maker: their token is sent only when the
+  caller passes it, and they stay in `listIncompleteSwaps()`.
+- `QuoteRequest.maxFromAmount` (optional) refuses a quote above that input.
 - `RgbAdapter.getConnectionInfo` reports the node's network when the host
   configured none.
 

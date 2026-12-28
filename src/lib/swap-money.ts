@@ -11,6 +11,8 @@ export interface RequestedSwapTerms {
   fromAmount?: unknown
   /** Set to fix the output instead of, or as well as, the input. */
   toAmount?: unknown
+  /** Caller's ceiling on the returned from-leg. */
+  maxFromAmount?: unknown
 }
 
 export interface ReturnedSwapTerms {
@@ -115,6 +117,17 @@ export function validateSwapQuoteTerms(
           toleranceBps,
           divergenceBps: Number(divergenceNumerator) / requestedAmount,
         },
+      )
+    }
+  }
+  if (requested.maxFromAmount != null) {
+    const maxFromAmount = toPositiveBaseUnits(requested.maxFromAmount, 'requested.maxFromAmount')
+    if (returnedAmount > maxFromAmount) {
+      throw new ProtocolError(
+        'Maker quote from-leg is above the requested maximum',
+        'RGB_LN',
+        'QUOTE_AMOUNT_DIVERGENCE',
+        { maxFromAmount, returned: returnedAmount },
       )
     }
   }

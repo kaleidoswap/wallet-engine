@@ -266,6 +266,12 @@ export interface QuoteRequest {
   toAsset: string
   fromAmount?: number
   toAmount?: number
+  /**
+   * The most the caller will give, in the units of `fromAmount`. A quote above
+   * it is refused. Without it, a request by `toAmount` alone sets no limit on
+   * the returned `fromAmount`: show that to the user before `executeSwap`.
+   */
+  maxFromAmount?: number
 }
 
 export interface Quote {

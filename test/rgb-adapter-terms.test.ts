@@ -38,6 +38,18 @@ describe('RgbAdapter.sendPayment terms', () => {
     expect(other.sendPayment).not.toHaveBeenCalled()
   })
 
+  it.each([{ assetId: 'BTC' }, { asset_id: 'btc' }])('refuses an asset invoice when asked to pay %o', async (terms) => {
+    const other = node({ asset_id: 'rgb:other', asset_amount: 7 })
+    await expect(
+      connected({ rln: other }).sendPayment({ invoice: 'lnbc1ptest', ...terms } as never),
+    ).rejects.toMatchObject({ code: 'ASSET_MISMATCH' })
+    expect(other.sendPayment).not.toHaveBeenCalled()
+
+    const plain = node()
+    await connected({ rln: plain }).sendPayment({ invoice: 'lnbc1ptest', ...terms } as never)
+    expect(plain.sendPayment.mock.calls[0][0]).not.toHaveProperty('asset_id')
+  })
+
   it('refuses a fee limit it cannot apply', async () => {
     const rln = node()
     await expect(connected({ rln }).sendPayment({ invoice: 'lnbc1ptest', maxFeeSats: 5 })).rejects.toThrow(
@@ -83,6 +95,16 @@ describe('swap quote terms', () => {
   })
 })
 
+describe('swap quote ceiling', () => {
+  it('refuses a quote above maxFromAmount', () => {
+    const returned = { fromAsset: 'btc', toAsset: 'rgb:usdt', fromAmount: 1_000, toAmount: 50 }
+    const request = { fromAsset: 'btc', toAsset: 'rgb:usdt', toAmount: 50 }
+    expect(validateSwapQuoteTerms({ ...request, maxFromAmount: 1_000 }, returned)).toMatchObject({ fromAmount: 1_000 })
+    expect(() => validateSwapQuoteTerms({ ...request, maxFromAmount: 999 }, returned)).toThrow(/requested maximum/)
+    expect(() => validateSwapQuoteTerms({ ...request, maxFromAmount: NaN }, returned)).toThrow(/finite/)
+  })
+})
+
 describe('swap recovery records', () => {
   const HASH = 'ab'.repeat(32)
   const record = (patch: Partial<KaleidoswapSwapRecord> = {}): KaleidoswapSwapRecord => ({
@@ -117,10 +139,19 @@ describe('swap recovery records', () => {
     const same = await adapterWith('https://maker-a.example/api/', record())
     await expect(same.adapter.getSwapStatus(HASH)).resolves.toMatchObject({ status: 'pending' })
     expect(same.getAtomicSwapStatus.mock.calls[0][0].access_token).toBe('token-a')
+  })
 
-    // Records of older releases do not name their maker and stay recoverable.
-    const older = await adapterWith('https://maker-b.example/api', record({ maker: undefined }))
-    await expect(older.adapter.getSwapStatus(HASH)).resolves.toMatchObject({ status: 'pending' })
+  it('that name no maker keep their token and stay incomplete', async () => {
+    const { adapter, store, getAtomicSwapStatus } = await adapterWith(
+      'https://maker-b.example/api',
+      record({ maker: undefined }),
+      'Succeeded',
+    )
+    await adapter.getSwapStatus(HASH)
+    expect(getAtomicSwapStatus.mock.calls[0][0].access_token).toBe('')
+    await adapter.getSwapStatus(HASH, 'token-a')
+    expect(getAtomicSwapStatus.mock.calls[1][0].access_token).toBe('token-a')
+    expect(await store.listIncomplete()).toMatchObject([{ quoteId: 'rfq', state: 'pending', accessToken: 'token-a' }])
   })
 
   it('keep a final state when a later status is not final', async () => {

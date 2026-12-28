@@ -1272,7 +1272,12 @@ export class RgbAdapter implements IProtocolAdapter {
     }
   }
 
-  /** `swapId` is the atomic swap's payment hash. */
+  /**
+   * `swapId` is the atomic swap's payment hash. A record that does not name its
+   * maker (older releases) is looked up without its stored token, and stays
+   * incomplete: pass `accessToken` from `listIncompleteSwaps()` once the
+   * configured maker is known to be the one that issued it.
+   */
   async getSwapStatus(swapId: string, accessToken?: string): Promise<SwapResult> {
     this.assertConnected();
 
@@ -1301,9 +1306,11 @@ export class RgbAdapter implements IProtocolAdapter {
           { maker: record.maker },
         );
       }
+      const issuerKnown = !!record?.maker && !!makerUrl;
+      const storedToken = issuerKnown ? record.accessToken : undefined;
       const status = await client.maker.getAtomicSwapStatus({
         payment_hash: swapId,
-        access_token: accessToken ?? record?.accessToken ?? accessTokens.get(swapId) ?? "",
+        access_token: accessToken ?? storedToken ?? accessTokens.get(swapId) ?? "",
       });
       const swap = (status.swap ?? status) as {
         status?: string;
@@ -1314,7 +1321,7 @@ export class RgbAdapter implements IProtocolAdapter {
       };
 
       let mappedStatus = mapSwapStatus(swap?.status);
-      if (recordStore && record) {
+      if (recordStore && record && (issuerKnown || !isTerminalSwapState(mappedStatus))) {
         const updated = await recordStore.update(record.quoteId, {
           state: mappedStatus,
           updatedAt: kaleidoswapNow(),
