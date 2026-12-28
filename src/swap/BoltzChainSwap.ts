@@ -414,8 +414,8 @@ export class BoltzChainSwap {
     if (!Number.isSafeInteger(margin) || margin < 0 || claimTimeoutBlockHeight <= tip + margin) {
       throw new ProtocolError('Insufficient claim timeout headroom', 'BTC', 'CLAIM_WINDOW_CLOSED')
     }
-    // Our lockup is ours again only at its timeout, so a maker must not be able
-    // to set one that has passed or that keeps the coins out of reach for years.
+    // The refund timeout must lie ahead of the source chain tip and, on mainnet,
+    // within MAX_REFUND_WAIT_BLOCKS.
     const refundTimeoutBlockHeight = toSats(
       response?.lockupDetails?.timeoutBlockHeight, 'lockupDetails.timeoutBlockHeight'
     )
