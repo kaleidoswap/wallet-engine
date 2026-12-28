@@ -81,6 +81,7 @@ import {
   QuoteRequest,
   Quote,
   SwapResult,
+  CapabilityError,
   ProtocolError,
   ConnectionError,
   ErrorCode,
@@ -862,8 +863,12 @@ export class ArkadeAdapter implements IProtocolAdapter {
   async sendBtcOnchain(params: {
     address: string;
     amount: number;
+    feeRate?: number;
   }): Promise<Record<string, unknown>> {
     this.assertConnected();
+    if (params.feeRate !== undefined) {
+      throw new CapabilityError("Arkade on-chain sends do not take a fee rate", "ARKADE");
+    }
     try {
       const txid = await this.sendBtcOffchain(params.address, params.amount);
       return { txid };
@@ -952,7 +957,11 @@ export class ArkadeAdapter implements IProtocolAdapter {
     try {
       // Deliberately NOT the snapshot cache: coin selection from a stale
       // VTXO list could double-select a just-spent VTXO. Always fresh here.
-      const raw = await wallet.getVtxos();
+      // The SDK applies its spending gates to this read, not to explicit inputs.
+      const raw =
+        typeof wallet.getSpendableVtxos === "function"
+          ? await wallet.getSpendableVtxos({ withRecoverable: false, genericallySpendableOnly: true })
+          : await (wallet as Wallet).getVtxos();
       const list: ExtendedVirtualCoin[] = Array.isArray(raw)
         ? raw
         : Array.isArray((raw as { vtxos?: unknown[] } | null | undefined)?.vtxos)

@@ -16,6 +16,9 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 - `decodePsbtMeta` also returns every output (amount, script and, when a network
   is given, address), the input and output totals, the fee, and whether the PSBT
   proves the input amounts (`inputAmountsVerified`).
+- `QuoteRequest.maxFromAmount` (optional) refuses a quote above that input.
+- `RgbLibWasmAdapter.hasUnsavedState()` tells whether the last change reached
+  storage; `persistState()` writes it again.
 
 ### Changed
 
@@ -46,13 +49,28 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
   is refused (`SWAP_MAKER_MISMATCH`), and a finished swap stays finished.
 - Records of older releases name no maker: their token is sent only when the
   caller passes it, and they stay in `listIncompleteSwaps()`.
-- `QuoteRequest.maxFromAmount` (optional) refuses a quote above that input.
 - `RgbAdapter.getConnectionInfo` reports the node's network when the host
   configured none.
+- **Behaviour change:** `BoltzChainSwap.listPending()` keeps a broadcast claim or
+  refund (`settlementPending`) until it is seen confirmed. `sync` checks it, and
+  `claim` / `refund` build it again when the chain does not know it.
+- Creating a chain swap under an id already on record is refused
+  (`SWAP_ID_CONFLICT`). Configured claim guards also reach the SDK.
+- Spark invoices encode the expiry they report, one hour by default. Spark
+  on-chain withdrawals through `sendPayment` honour `maxFeeSats`.
+- The Arkade adapters refuse `feeRate` on `sendBtcOnchain`, which they cannot
+  apply. `ArkadeAdapter` selects coins from the SDK's spendable set.
+- Esplora responses are limited to 16 MiB, and amounts display at most 255
+  fractional digits.
 
 ### Fixed
 
 - `ArkadeAdapter` uses the configured `eventSource`.
+- Chain swap refunds use the credential of the swap and fall back to the script
+  path. Lockups funded after a swap failed are listed as refundable.
+- Lightning over Arkade: funding re-reads the swap record, a cancelled send with
+  a funded lockup can be refunded, and funding markers of older releases are kept.
+- `SparkWdkAdapter` reports expired and returned transfers as `failed`.
 
 ## [1.0.0-beta.118] - 2026-12-23
 

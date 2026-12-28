@@ -17,7 +17,7 @@ import {
 import { IProtocolAdapter, type ProtocolConfig } from "./IProtocolAdapter";
 import { log } from "../lib/log";
 import { decodeBolt11 } from "../lib/bolt11";
-import { resolveSparkMaxFeeSats, sparkOnchainFeeCap } from "../lib/spark-fee-budget";
+import { assertWithinCallerFee, resolveSparkMaxFeeSats, sparkOnchainFeeCap } from "../lib/spark-fee-budget";
 import {
   type SentTokenTxRecord,
   loadSentTokenRecords,
@@ -653,19 +653,18 @@ export class SparkAdapter implements IProtocolAdapter {
 
     try {
       const wallet = this.wallet();
+      const expiresAt = Date.now() + (request.expirySeconds ?? 3600) * 1000;
       const invoice = await wallet.createSatsInvoice({
         amount: request.amount || undefined,
         memo: request.description,
-        expiryTime: request.expirySeconds
-          ? new Date(Date.now() + request.expirySeconds * 1000)
-          : undefined,
+        expiryTime: new Date(expiresAt),
       });
 
       return {
         invoice: invoice as string,
         paymentHash: "",
         amount: request.amount,
-        expiresAt: Date.now() + (request.expirySeconds ?? 3600) * 1000,
+        expiresAt,
         description: request.description,
       };
     } catch (error: unknown) {
@@ -862,6 +861,7 @@ export class SparkAdapter implements IProtocolAdapter {
           `On-chain withdrawal fee ${feeAmountSats} sats exceeds the sanity cap of ${feeCap} sats`,
         );
       }
+      assertWithinCallerFee(feeAmountSats, request);
       const result = await wallet.withdraw({
         onchainAddress: destination,
         amountSats: request.amount ?? 0,

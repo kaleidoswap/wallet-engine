@@ -38,7 +38,7 @@ import { getCapabilities } from '../../capabilities'
 import { PROTOCOL_OPERATIONS } from '../../capabilities/operations'
 import { loadWdkModule } from './moduleLoader'
 import { decodeBolt11, isBolt11 } from '../../lib/bolt11'
-import { resolveSparkMaxFeeSats, sparkWithdrawalFeeSats } from '../../lib/spark-fee-budget'
+import { assertWithinCallerFee, resolveSparkMaxFeeSats, sparkWithdrawalFeeSats, type SparkFeeBudgetRequest } from '../../lib/spark-fee-budget'
 import {
   findLightningSendForInvoice,
   getLightningSendStatus,
@@ -371,6 +371,7 @@ export class SparkWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter 
         tokenIdentifier: request.asset,
         amount: request.assetAmount != null ? BigInt(request.assetAmount) : undefined,
         memo: request.description,
+        expiryTime: new Date(expiresAt),
       })
       return { invoice, paymentHash: '', amount: request.assetAmount, expiresAt, description: request.description }
     }
@@ -379,6 +380,7 @@ export class SparkWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter 
     const invoice: string = await this.account.createSparkSatsInvoice({
       amount: request.amount || undefined,
       memo: request.description,
+      expiryTime: new Date(expiresAt),
     })
     return { invoice, paymentHash: '', amount: request.amount, expiresAt, description: request.description }
   }
@@ -386,16 +388,17 @@ export class SparkWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter 
   /** Optional: explicit native Spark sats invoice (used by the receive UI). */
   async createSparkInvoice(request: InvoiceRequest): Promise<Invoice> {
     this.assertConnected()
+    const expiresAt = Date.now() + (request.expirySeconds ?? 3600) * 1000
     const invoice: string = await this.account.createSparkSatsInvoice({
       amount: request.amount || undefined,
       memo: request.description,
-      expiryTime: request.expirySeconds ? new Date(Date.now() + request.expirySeconds * 1000) : undefined,
+      expiryTime: new Date(expiresAt),
     })
     return {
       invoice,
       paymentHash: '',
       amount: request.amount,
-      expiresAt: Date.now() + (request.expirySeconds ?? 3600) * 1000,
+      expiresAt,
       description: request.description,
     }
   }
@@ -552,7 +555,7 @@ export class SparkWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter 
       // 3) On-chain BTC withdrawal (cooperative exit) via the raw wallet — the
       //    WDK withdraw option shape differs; use the proven native path.
       const amount = request.amount ?? 0
-      const result = await this.withdrawOnchain(destination, amount)
+      const result = await this.withdrawOnchain(destination, amount, request)
       return {
         paymentHash: result?.id ?? '',
         amount,
@@ -796,10 +799,11 @@ export class SparkWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter 
           : tsRaw
             ? new Date(tsRaw).getTime()
             : 0
+    const status = mapSparkStatus(t?.status)
     return {
       id: t?.id ?? t?.sparkId ?? '',
       type: isReceive ? 'receive' : 'send',
-      status: isDirectSparkTransfer(t) ? 'confirmed' : mapSparkStatus(t?.status),
+      status: status === 'pending' && isDirectSparkTransfer(t) ? 'confirmed' : status,
       timestamp,
       amount: Number(t?.totalValue ?? t?.value ?? 0),
       amountDisplay: '',
@@ -967,7 +971,11 @@ export class SparkWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter 
   }
 
   // --- On-chain / asset send ---------------------------------------------
-  private async withdrawOnchain(onchainAddress: string, amountSats: number): Promise<
+  private async withdrawOnchain(
+    onchainAddress: string,
+    amountSats: number,
+    budget: SparkFeeBudgetRequest = {},
+  ): Promise<
     Record<string, unknown> & { id?: string; fee?: { originalValue?: number } }
   > {
     const wallet = this.rawWallet
@@ -978,6 +986,7 @@ export class SparkWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter 
       quote.l1BroadcastFeeMedium?.originalValue,
       quote.userFeeMedium?.originalValue,
     )
+    assertWithinCallerFee(feeAmountSats, budget)
     return wallet.withdraw({
       onchainAddress,
       amountSats,

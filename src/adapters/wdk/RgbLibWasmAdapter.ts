@@ -385,6 +385,7 @@ export class RgbLibWasmAdapter
   private wasmModule: any = null
   private rgbNetwork = 'Mainnet'
   /** Purchases begun and not completed yet, by purchase id (the purchase TXID). */
+  private stateUnsaved = false
   private instantPurchases = new Map<string, PendingInstantPurchase>()
 
   // --- Connection ---------------------------------------------------------
@@ -2428,12 +2429,32 @@ export class RgbLibWasmAdapter
   }
 
   private async flushState(): Promise<void> {
-    const fn = (this.account as { flush?: unknown } | null)?.flush
-    if (typeof fn !== 'function') return
+    const account = this.account
+    if (typeof (account as { flush?: unknown } | null)?.flush !== 'function') return
     try {
-      await (this.account as { flush: () => Promise<void> }).flush()
+      await (account as { flush: () => Promise<void> }).flush()
+      if (account === this.account) this.stateUnsaved = false
     } catch (e) {
       log.error('[RGB-L1] flush failed:', e)
+      if (account === this.account) this.stateUnsaved = true
+    }
+  }
+
+  /**
+   * True while the last operation is in memory only: it took effect, so it must
+   * not be repeated, but a restart loses its state. Call `persistState()`, or
+   * back the wallet up, before closing it.
+   */
+  hasUnsavedState(): boolean {
+    return this.stateUnsaved
+  }
+
+  /** Write the wallet state to storage again; throws when that fails. */
+  async persistState(): Promise<void> {
+    this.assertConnected()
+    await this.flushState()
+    if (this.stateUnsaved) {
+      throw new ProtocolError('The RGB wallet state could not be saved', 'RGB_L1', 'STATE_NOT_SAVED')
     }
   }
 
@@ -2513,6 +2534,7 @@ export class RgbLibWasmAdapter
   protected override async releaseSession(): Promise<void> {
     const wallet = this.account as { free?: () => unknown } | null
     this.online = null
+    this.stateUnsaved = false
     try {
       await super.releaseSession()
     } finally {

@@ -38,6 +38,19 @@ export function sparkWithdrawalFeeSats(amountSats: number, broadcast: unknown, u
   return total
 }
 
+/** Hold a withdrawal fee to the caller's own limit, when there is one. */
+export function assertWithinCallerFee(feeSats: number, request: SparkFeeBudgetRequest): void {
+  if (request.maxFeeSats == null && request.maxFee == null) return
+  const limit = resolveSparkMaxFeeSats(request)
+  if (!(feeSats <= limit)) {
+    throw new ProtocolError(
+      `On-chain withdrawal fee ${feeSats} sats exceeds the limit of ${limit} sats`,
+      'SPARK',
+      'FEE_TOO_HIGH',
+    )
+  }
+}
+
 /** `PaymentRequest.maxFeeSats`, plus the legacy `maxFee` alias some hosts still send. */
 export interface SparkFeeBudgetRequest {
   maxFeeSats?: unknown

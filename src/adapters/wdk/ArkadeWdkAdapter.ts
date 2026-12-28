@@ -41,6 +41,7 @@ import {
   ConnectionInfo,
   TransactionFilter,
   TransactionStatus,
+  CapabilityError,
   ProtocolError,
 } from '../../types/base'
 import { getCapabilities } from '../../capabilities'
@@ -594,6 +595,9 @@ export class ArkadeWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter
   /** Arkade BTC send/offboard. Bitcoin destinations settle on-chain asynchronously. */
   async sendBtcOnchain(params: { address: string; amount: number; feeRate?: number }): Promise<PaymentResult> {
     this.assertConnected()
+    if (params.feeRate !== undefined) {
+      throw new CapabilityError('Arkade on-chain sends do not take a fee rate', 'ARKADE')
+    }
     const hash: string = await this.rawWallet.send({ address: params.address.trim(), amount: params.amount })
     if (!hash) {
       throw new ProtocolError('Arkade offboard did not return a transaction ID', 'ARKADE', 'SEND_ERROR')
