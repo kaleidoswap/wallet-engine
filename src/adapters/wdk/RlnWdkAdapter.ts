@@ -141,11 +141,8 @@ export class RlnWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter {
   }
 
   protected override async releaseSession(): Promise<void> {
-    try {
-      await super.releaseSession()
-    } finally {
-      this.allowPrivilegedOps = false
-    }
+    this.allowPrivilegedOps = false
+    await super.releaseSession()
   }
 
   async getConnectionInfo(): Promise<ConnectionInfo> {

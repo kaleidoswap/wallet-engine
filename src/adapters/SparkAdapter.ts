@@ -135,9 +135,13 @@ export class SparkAdapter implements IProtocolAdapter {
     const attempt = ++this.connectAttempt;
     this.clearSession();
     try {
-      const session = await this.connection.open(() => sparkClientManager.initialize(sparkConfig));
-      this.session = session;
-      this.config = sparkConfig;
+      await this.connection.open(
+        () => sparkClientManager.initialize(sparkConfig),
+        (session) => {
+          this.session = session;
+          this.config = sparkConfig;
+        },
+      );
       log.info("[SparkAdapter] Connected to Spark successfully");
     } catch (error: unknown) {
       // Drop stale key material when a wallet-switch connection fails, but
@@ -1293,7 +1297,8 @@ export class SparkAdapter implements IProtocolAdapter {
   async getInvoiceStatus(params: { invoice: string }): Promise<{ status: string }> {
     this.assertConnected();
 
-    const requestId = this.invoiceRequestIds.get(params.invoice);
+    const requestIds = this.invoiceRequestIds;
+    const requestId = requestIds.get(params.invoice);
     if (!requestId) {
       // Invoice not tracked — might be from a previous session
       return { status: "Pending" };
@@ -1315,7 +1320,7 @@ export class SparkAdapter implements IProtocolAdapter {
         s === "PAYMENT_PREIMAGE_RECOVERED"
       ) {
         // Clean up tracked invoice on terminal state
-        this.invoiceRequestIds.delete(params.invoice);
+        requestIds.delete(params.invoice);
         return { status: "Succeeded" };
       }
       if (
@@ -1325,7 +1330,7 @@ export class SparkAdapter implements IProtocolAdapter {
         s === "REFUND_SIGNING_FAILED" ||
         s === "PAYMENT_PREIMAGE_RECOVERING_FAILED"
       ) {
-        this.invoiceRequestIds.delete(params.invoice);
+        requestIds.delete(params.invoice);
         return { status: "Failed" };
       }
       // INVOICE_CREATED, TRANSFER_CREATED, etc.

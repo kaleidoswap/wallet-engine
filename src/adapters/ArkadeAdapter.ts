@@ -159,10 +159,15 @@ export class ArkadeAdapter implements IProtocolAdapter {
       // The previous wallet's venue must not outlive it. Not awaited: a
       // disconnect() must not slip in before open() starts tracking.
       if (replaced) void arkadeIntentsClientManager.dispose();
-      session = await this.connection.open(() => arkadeClientManager.initialize(arkadeConfig));
+      await this.connection.open(
+        () => arkadeClientManager.initialize(arkadeConfig),
+        (token) => {
+          session = token;
+          this.session = token;
+          this.config = arkadeConfig;
+        },
+      );
       const installed = session;
-      this.session = session;
-      this.config = arkadeConfig;
       log.info("[ArkadeAdapter] Connected to Arkade successfully");
 
       // Boltz swaps are retired; drop their store unless it still tracks funds.
@@ -544,10 +549,11 @@ export class ArkadeAdapter implements IProtocolAdapter {
   }
 
   private async getArkNetwork(): Promise<string> {
-    if (!this.arkNetwork) {
-      const info = await this.wallet().arkProvider.getInfo();
-      this.arkNetwork = String(info?.network ?? "");
-    }
+    if (this.arkNetwork) return this.arkNetwork;
+    const session = this.session;
+    const info = await this.wallet().arkProvider.getInfo();
+    if (this.session !== session) throw sessionSupersededError("ARKADE");
+    this.arkNetwork = String(info?.network ?? "");
     return this.arkNetwork;
   }
 
@@ -1033,19 +1039,21 @@ export class ArkadeAdapter implements IProtocolAdapter {
     wallet: Wallet,
     assetId: string,
   ): Promise<Record<string, unknown> | null> {
-    if (this.assetDetailsCache.has(assetId)) {
-      return this.assetDetailsCache.get(assetId) ?? null;
+    // This session's cache: a disconnect() replaces it.
+    const cache = this.assetDetailsCache;
+    if (cache.has(assetId)) {
+      return cache.get(assetId) ?? null;
     }
 
     try {
       const details = await wallet.assetManager.getAssetDetails(assetId);
       const normalized =
         details && typeof details === "object" ? (details as Record<string, unknown>) : null;
-      this.assetDetailsCache.set(assetId, normalized);
+      cache.set(assetId, normalized);
       return normalized;
     } catch (error) {
       log.warn("[ArkadeAdapter] Failed to fetch asset details for", assetId, error);
-      this.assetDetailsCache.set(assetId, null);
+      cache.set(assetId, null);
       return null;
     }
   }

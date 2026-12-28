@@ -215,8 +215,15 @@ export class SharedClientConnection {
 
   constructor(private readonly client: SharedClient) {}
 
-  /** Resolve with the token of a live install, or throw when nothing usable was installed. */
-  async open(start: () => Promise<WalletSessionToken | null>): Promise<WalletSessionToken> {
+  /**
+   * Hand the token of a live install to `bind`, or throw when nothing usable was
+   * installed. `bind` runs in the same tick as the last check, so no teardown
+   * can fall between the two.
+   */
+  async open(
+    start: () => Promise<WalletSessionToken | null>,
+    bind: (token: WalletSessionToken) => void,
+  ): Promise<void> {
     const teardowns = this.teardowns
     const pending = start()
     this.pending = pending
@@ -230,7 +237,7 @@ export class SharedClientConnection {
     if (!token || !this.client.ownsSession(token)) {
       throw new Error('wallet initialization was superseded by a teardown; nothing was installed')
     }
-    return token
+    bind(token)
   }
 
   /** Abandon a pending `open()`. Call from disconnect() before anything is awaited. */

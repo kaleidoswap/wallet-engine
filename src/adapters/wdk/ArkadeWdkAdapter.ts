@@ -280,7 +280,8 @@ export class ArkadeWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter
     const intentsConfig = flat.intents as ArkadeIntentsConfig | undefined
     this.intents = new ArkadeIntentsLightning({
       config: intentsConfig ?? {},
-      getWallet: () => wallet,
+      // Null once replaced or disconnected, which Intents refuses to act on.
+      getWallet: () => (this.wallet === wallet ? wallet : null),
       getNetwork: async () => String(arkInfo?.network ?? ''),
       arkServerUrl: String(arkServerUrl ?? ''),
       fund: async (address, amount) => {

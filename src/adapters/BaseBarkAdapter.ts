@@ -136,7 +136,12 @@ export class BaseBarkAdapter implements IProtocolAdapter {
     const attempt = ++this.connectAttempt
     this.session = null
     try {
-      this.session = await this.connection.open(() => this.client.initialize(barkConfig))
+      await this.connection.open(
+        () => this.client.initialize(barkConfig),
+        (session) => {
+          this.session = session
+        },
+      )
       log.info('[BarkAdapter] Connected')
     } catch (error) {
       if (attempt === this.connectAttempt) this.session = null
@@ -152,7 +157,8 @@ export class BaseBarkAdapter implements IProtocolAdapter {
    */
   async disconnect(): Promise<void> {
     const cancelled = this.connection.cancel()
-    if (!this.client.ownsSession(this.session)) {
+    const session = this.session
+    if (!this.client.ownsSession(session)) {
       this.session = null
       await cancelled
       return
@@ -160,7 +166,7 @@ export class BaseBarkAdapter implements IProtocolAdapter {
     // A failed close keeps the wallet (and so this binding) so a retry can
     // finish the job; the browser client revokes its token before it frees.
     await this.client.dispose()
-    this.session = null
+    if (this.session === session) this.session = null
   }
 
   isConnected(): boolean {

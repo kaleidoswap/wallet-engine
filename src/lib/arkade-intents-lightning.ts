@@ -301,8 +301,8 @@ export class ArkadeIntentsLightning {
   private card: { limits: CardLimits; at: number } | null = null
   private initPromise: Promise<ArkadeIntentsVenueLike | null> | null = null
   private resumed = false
-  /** Bumped by stop(), so work it overtook does not restart anything. */
-  private generation = 0
+  /** Set by stop(), for good: a new connection builds a new instance. */
+  private stopped = false
   private ownStore: Promise<ArkadeIntentsStore> | null = null
   private owner?: IWallet
 
@@ -310,7 +310,7 @@ export class ArkadeIntentsLightning {
 
   /** A helper and its cached store belong to one connected wallet. */
   private wallet(): IWallet {
-    const wallet = this.deps.getWallet()
+    const wallet = this.stopped ? null : this.deps.getWallet()
     if (!wallet || (this.owner && this.owner !== wallet)) {
       throw new ProtocolError('Arkade Intents wallet changed', 'ARKADE', 'SESSION_SUPERSEDED')
     }
@@ -361,14 +361,13 @@ export class ArkadeIntentsLightning {
 
   /** Initialize the venue from config unless the host already has one. Never throws. */
   async start(): Promise<boolean> {
-    if (!this.enabled) return false
+    if (!this.enabled || this.stopped) return false
     const pending = this.initPromise ??= this.initVenue().catch((error: unknown) => {
       log.warn('[ArkadeIntents] Venue init failed; Lightning on Arkade unavailable:', error)
       return null
     })
-    const generation = this.generation
     const venue = await pending
-    if (generation !== this.generation) return false
+    if (this.stopped) return false
     if (this.initPromise === pending) this.initPromise = null
     if (!venue || !this.isAvailable()) return false
     if (!this.timer && !this.resumed) {
@@ -384,7 +383,6 @@ export class ArkadeIntentsLightning {
   }
 
   private async initVenue(): Promise<ArkadeIntentsVenueLike | null> {
-    const generation = this.generation
     const wallet = this.wallet()
     if (arkadeIntentsClientManager.isInitialized(wallet)) return arkadeIntentsClientManager.getVenue(wallet)
     let transport = this.deps.config.transport
@@ -399,7 +397,7 @@ export class ArkadeIntentsLightning {
     }
     const store = await this.store()
     // stop() ran meanwhile: never open a venue for a disconnected wallet.
-    if (generation !== this.generation) return null
+    if (this.stopped) return null
     await arkadeIntentsClientManager.initialize(wallet, {
       arkServerUrl: this.deps.arkServerUrl,
       transport,
@@ -416,8 +414,9 @@ export class ArkadeIntentsLightning {
     }, ms)
   }
 
+  /** End this instance with its connection. In-flight sends still record their outcome. */
   stop(): void {
-    this.generation++
+    this.stopped = true
     if (this.timer) clearInterval(this.timer)
     this.timer = null
     this.initPromise = null

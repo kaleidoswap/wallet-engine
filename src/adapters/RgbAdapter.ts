@@ -228,7 +228,7 @@ export class RgbAdapter implements IProtocolAdapter {
     this.config = null;
     this.swapStore = null;
     this.swapStoreIdentity = null;
-    this.swapAccessTokens.clear();
+    this.swapAccessTokens = new Map();
   }
 
   isConnected(): boolean {
@@ -1172,12 +1172,15 @@ export class RgbAdapter implements IProtocolAdapter {
     let releaseClaim: (() => void) | null = null;
     const maker = makerIssuer(this.config.makerUrl);
     try {
+      const session = this.session;
+      const accessTokens = this.swapAccessTokens;
       const client = this.nodeClient();
       const rln = client.rln as unknown as {
         whitelistSwap(body: { swapstring: string }): Promise<void>;
         getTakerPubkey(): Promise<string>;
       };
       const takerPubkey = await rln.getTakerPubkey();
+      if (this.session !== session) throw sessionSupersededError("RGB_LN");
       recordStore = this.recordStore(takerPubkey);
       releaseClaim = await recordStore.claim(rfqId);
       if (!releaseClaim) {
@@ -1243,7 +1246,7 @@ export class RgbAdapter implements IProtocolAdapter {
 
       const accessToken = init.access_token ?? undefined;
       await recordStore.update(rfqId, { state: "pending", updatedAt: kaleidoswapNow() });
-      if (accessToken) this.swapAccessTokens.set(init.payment_hash, accessToken);
+      if (accessToken) accessTokens.set(init.payment_hash, accessToken);
       return {
         swapId: init.payment_hash,
         paymentHash: init.payment_hash,
@@ -1274,12 +1277,15 @@ export class RgbAdapter implements IProtocolAdapter {
     this.assertConnected();
 
     try {
+      const session = this.session;
+      const accessTokens = this.swapAccessTokens;
+      const makerUrl = this.config?.makerUrl;
       const client = this.nodeClient();
       let recordStore = this.swapStore;
       if (!recordStore) {
         try {
           const takerPubkey = await (client.rln as any).getTakerPubkey();
-          if (takerPubkey) recordStore = this.recordStore(takerPubkey);
+          if (takerPubkey && this.session === session) recordStore = this.recordStore(takerPubkey);
         } catch {
           // Preserve legacy status lookup when an older node cannot expose a
           // public taker identity; caller-supplied tokens still work.
@@ -1287,7 +1293,7 @@ export class RgbAdapter implements IProtocolAdapter {
       }
       const record = recordStore ? await recordStore.find(swapId) : null;
       // Only the maker that issued a swap knows it, and only it may see its token.
-      if (record?.maker && this.config?.makerUrl && record.maker !== makerIssuer(this.config.makerUrl)) {
+      if (record?.maker && makerUrl && record.maker !== makerIssuer(makerUrl)) {
         throw new ProtocolError(
           `Swap ${swapId} was made with another maker; connect to it to continue`,
           "RGB_LN",
@@ -1297,7 +1303,7 @@ export class RgbAdapter implements IProtocolAdapter {
       }
       const status = await client.maker.getAtomicSwapStatus({
         payment_hash: swapId,
-        access_token: accessToken ?? record?.accessToken ?? this.swapAccessTokens.get(swapId) ?? "",
+        access_token: accessToken ?? record?.accessToken ?? accessTokens.get(swapId) ?? "",
       });
       const swap = (status.swap ?? status) as {
         status?: string;
@@ -1344,8 +1350,10 @@ export class RgbAdapter implements IProtocolAdapter {
 
   async listIncompleteSwaps(): Promise<KaleidoswapSwapRecord[]> {
     this.assertConnected();
+    const session = this.session;
     const client = this.nodeClient();
     const takerPubkey = await (client.rln as any).getTakerPubkey();
+    if (this.session !== session) throw sessionSupersededError("RGB_LN");
     if (!takerPubkey) {
       throw new ProtocolError(
         "Node did not provide a wallet identity for swap recovery",

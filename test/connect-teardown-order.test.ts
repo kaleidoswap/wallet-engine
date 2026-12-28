@@ -37,6 +37,8 @@ import { RgbLibWdkAdapter } from '../src/adapters/wdk/RgbLibWdkAdapter'
 import { RlnWdkAdapter } from '../src/adapters/wdk/RlnWdkAdapter'
 import { SparkWdkAdapter } from '../src/adapters/wdk/SparkWdkAdapter'
 import { registerWdkModule, unsealWdkModuleRegistryForTests } from '../src/adapters/wdk/moduleLoader'
+import { ArkadeIntentsLightning } from '../src/lib/arkade-intents-lightning'
+import { arkadeIntentsClientManager } from '../src/lib/arkade-intents-client-manager'
 import { arkadeClientManager } from '../src/lib/arkade-client-manager'
 import { barkClientManager, setBarkModuleLoader } from '../src/lib/bark-client-manager'
 import { kaleidoClientManager } from '../src/lib/kaleido-client-manager'
@@ -342,5 +344,85 @@ describe('state scoped to one connection', () => {
     info.resolve({ policy_asset: 'a'.repeat(64) })
     await lookup
     expect(adapter.policyAsset).toBeNull()
+  })
+
+  it('never keeps an Ark network read by an earlier session', async () => {
+    const info = deferred<object>()
+    arkSdk.queue.push(async () => ({ ...arkWallet(), arkProvider: { getInfo: () => info.promise } }))
+    const adapter = new ArkadeAdapter()
+    await adapter.connect({
+      protocol: 'ARKADE',
+      network: 'signet',
+      mnemonic: MNEMONIC,
+      arkServerUrl: 'http://localhost:7070',
+      esploraUrl: 'http://localhost:3000',
+    } as never)
+    const internals = adapter as unknown as { arkNetwork: string | null; getArkNetwork(): Promise<string> }
+    const lookup = expect(internals.getArkNetwork()).rejects.toMatchObject({ code: 'SESSION_SUPERSEDED' })
+    await adapter.disconnect()
+    info.resolve({ network: 'signet' })
+    await lookup
+    expect(internals.arkNetwork).toBeNull()
+  })
+
+  it('ends an Intents helper with its connection', async () => {
+    const getVenue = vi.spyOn(arkadeIntentsClientManager, 'getVenue').mockReturnValue({} as never)
+    vi.spyOn(arkadeIntentsClientManager, 'isInitialized').mockReturnValue(true)
+    const initialize = vi.spyOn(arkadeIntentsClientManager, 'initialize')
+    const intents = new ArkadeIntentsLightning({
+      config: { transport: {}, reconcileIntervalMs: 0 } as never,
+      getWallet: () => ({}),
+      getNetwork: async () => 'signet',
+      arkServerUrl: 'http://localhost:7070',
+      fund: async () => 'txid',
+      store: {} as never,
+    })
+    intents.stop()
+    getVenue.mockClear()
+    await expect(intents.start()).resolves.toBe(false)
+    expect(intents.isAvailable()).toBe(false)
+    await expect(intents.executeSend('id')).rejects.toMatchObject({ code: 'SESSION_SUPERSEDED' })
+    await expect(intents.reconcile()).rejects.toMatchObject({ code: 'SESSION_SUPERSEDED' })
+    expect(getVenue).not.toHaveBeenCalled()
+    expect(initialize).not.toHaveBeenCalled()
+  })
+
+  it('withholds the Arkade wallet from Intents after disconnect', async () => {
+    arkSdk.queue.push(async () => arkWallet())
+    const adapter = new ArkadeWdkAdapter()
+    await adapter.connect({
+      protocol: 'ARKADE',
+      network: 'signet',
+      mnemonic: MNEMONIC,
+      arkServerUrl: 'http://localhost:7070',
+    } as never)
+    const { deps } = (adapter as unknown as { intents: { deps: { getWallet(): unknown } } }).intents
+    expect(deps.getWallet()).not.toBeNull()
+    await adapter.disconnect()
+    expect(deps.getWallet()).toBeNull()
+  })
+
+  it('files a late Spark invoice or status under the session it came from', async () => {
+    const created = deferred<object>()
+    const looked = deferred<object>()
+    const adapter = new SparkWdkAdapter()
+    const internals = adapter as unknown as { invoiceRequestIds: Map<string, string> }
+    Object.assign(adapter as never, {
+      connected: true,
+      account: {
+        createLightningInvoice: () => created.promise,
+        _wallet: { getLightningReceiveRequest: () => looked.promise },
+      },
+    })
+    const earlier = internals.invoiceRequestIds.set('lnbc-old', 'old')
+    const invoice = adapter.createInvoice({ amount: 1, layer: 'BTC_LN' })
+    const status = adapter.getInvoiceStatus({ invoice: 'lnbc-old' })
+    await adapter.disconnect()
+    internals.invoiceRequestIds.set('lnbc-old', 'new')
+    created.resolve({ id: 'late', invoice: { encodedInvoice: 'lnbc-late' } })
+    looked.resolve({ status: 'TRANSFER_COMPLETED' })
+    await Promise.all([invoice, status])
+    expect([...internals.invoiceRequestIds]).toEqual([['lnbc-old', 'new']])
+    expect([...earlier]).toEqual([['lnbc-late', 'late']])
   })
 })

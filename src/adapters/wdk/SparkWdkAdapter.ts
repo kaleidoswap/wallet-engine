@@ -343,6 +343,7 @@ export class SparkWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter 
 
     // 1) Lightning receive (BOLT11) — when the caller targets the LN layer.
     if (request.layer === 'BTC_LN') {
+      const requestIds = this.invoiceRequestIds
       const r = await this.account.createLightningInvoice({
         amountSats: request.amount ?? 0,
         memo: request.description,
@@ -354,7 +355,7 @@ export class SparkWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter 
       const inv = r?.invoice
       const encoded = inv?.encodedInvoice ?? ''
       // Track the receive-request id so getInvoiceStatus can poll it later.
-      if (r?.id && encoded) this.invoiceRequestIds.set(encoded, r.id)
+      if (r?.id && encoded) requestIds.set(encoded, r.id)
       return {
         invoice: encoded,
         paymentHash: inv?.paymentHash ?? '',
@@ -1087,14 +1088,15 @@ export class SparkWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter 
   // --- Invoice status -----------------------------------------------------
   async getInvoiceStatus(params: { invoice: string }): Promise<{ status: string }> {
     this.assertConnected()
-    const requestId = this.invoiceRequestIds.get(params.invoice)
+    const requestIds = this.invoiceRequestIds
+    const requestId = requestIds.get(params.invoice)
     if (!requestId) return { status: 'Pending' } // untracked (e.g. previous session)
     try {
       const request: any = await this.rawWallet.getLightningReceiveRequest(requestId)
       if (!request) return { status: 'Pending' }
       const s = request.status
       if (s === 'LIGHTNING_PAYMENT_RECEIVED' || s === 'TRANSFER_COMPLETED' || s === 'PAYMENT_PREIMAGE_RECOVERED') {
-        this.invoiceRequestIds.delete(params.invoice)
+        requestIds.delete(params.invoice)
         return { status: 'Succeeded' }
       }
       if (
@@ -1104,7 +1106,7 @@ export class SparkWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter 
         s === 'REFUND_SIGNING_FAILED' ||
         s === 'PAYMENT_PREIMAGE_RECOVERING_FAILED'
       ) {
-        this.invoiceRequestIds.delete(params.invoice)
+        requestIds.delete(params.invoice)
         return { status: 'Failed' }
       }
       return { status: 'Pending' }
