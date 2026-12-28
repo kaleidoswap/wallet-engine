@@ -502,12 +502,16 @@ export class BoltzChainSwap {
       }
     }
     const client = boltzSwapClientManager.getClient()
-    const raw = (await client.swap(swapId)) as { status?: unknown }
+    const raw = (await client.swap(swapId)) as { status?: unknown; paymentStatus?: unknown }
     const status = typeof raw?.status === 'string' ? raw.status : undefined
     const updated: BoltzChainSwapRecord = {
       ...record,
       status,
-      phase: nextPhase(record.phase === 'failed' && record.lockupTxid ? 'refundable' : record.phase, status),
+      phase: nextPhase(
+        record.phase === 'failed' && record.lockupTxid ? 'refundable' : record.phase,
+        status,
+        raw?.paymentStatus
+      ),
       updatedAt: Date.now(),
     }
 
@@ -1063,8 +1067,21 @@ export function witnessRevealsPreimage(tx: ChainTransaction, vin: number, preima
  *
  * `transaction.claimed` means the SERVER claimed OUR lockup, only possible after
  * our claim revealed the preimage, so it does not set 'claimed'.
+ *
+ * The maker answers a lockup of the wrong amount only in `paymentStatus`; its
+ * status stays `swap.created`. Until it locks its side, that deposit is owed back.
  */
-export function nextPhase(current: BoltzChainSwapPhase, status?: string): BoltzChainSwapPhase {
+export function nextPhase(
+  current: BoltzChainSwapPhase,
+  status?: string,
+  paymentStatus?: unknown
+): BoltzChainSwapPhase {
+  const phase = phaseForStatus(current, status)
+  const refused = paymentStatus === 'underpaid' || paymentStatus === 'overpaid'
+  return refused && (phase === 'created' || phase === 'lockup_funded') ? 'refundable' : phase
+}
+
+function phaseForStatus(current: BoltzChainSwapPhase, status?: string): BoltzChainSwapPhase {
   if (current === 'claimed' || current === 'refunded') return current
   const funded = current !== 'created' && current !== 'failed'
   switch (status) {

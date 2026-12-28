@@ -36,7 +36,7 @@ export type BoltzChainSwapPhase =
   | 'server_locked'
   /** Our claim transaction is broadcast. */
   | 'claimed'
-  /** Terminal-but-owed: our lockup is funded and the swap failed/expired. */
+  /** Terminal-but-owed: our lockup is funded and the swap failed or expired, or the maker refused its amount. */
   | 'refundable'
   /** Our refund transaction is broadcast. */
   | 'refunded'

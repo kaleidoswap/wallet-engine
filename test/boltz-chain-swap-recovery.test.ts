@@ -55,6 +55,7 @@ const BASE: BoltzChainSwapRecord = {
 let txs: Map<string, ChainTransaction>
 let tip: number
 let status: string
+let paymentStatus: string | undefined
 let claims: Array<Record<string, unknown>>
 let refunds: Array<Record<string, unknown>>
 let lockupSpend: string | null
@@ -79,6 +80,7 @@ beforeEach(() => {
   txs = new Map([[SERVER_TXID, transaction(SERVER_TXID, 890)]])
   tip = 900
   status = 'transaction.server.confirmed'
+  paymentStatus = undefined
   claims = []
   refunds = []
   refundFailure = null
@@ -94,7 +96,7 @@ beforeEach(() => {
   const manager = boltzSwapClientManager as any
   manager.config = { network: 'regtest' }
   manager.client = {
-    swap: async () => ({ status }),
+    swap: async () => ({ status, paymentStatus }),
     chainTxs: async () => ({ serverLock: { transaction: { id: SERVER_TXID } } }),
     createChainSwap: async (_network: string, request: any) => ({
       id: 'swap-1',
@@ -154,6 +156,35 @@ describe('refund paths', () => {
       if (params.cooperative !== false) throw new Error('maker unavailable')
     }
     await expect(swap.refund('swap-1')).resolves.toMatchObject({ phase: 'refunded', refundTxid: REFUND_TXID })
+  })
+})
+
+describe('a lockup of the wrong amount', () => {
+  it.each(['underpaid', 'overpaid'])('is refundable when the maker calls it %s', async (answer) => {
+    const { swap } = await swapWith({ phase: 'lockup_funded', lockupTxid: 'funding' })
+    status = 'swap.created'
+    paymentStatus = answer
+    await expect(swap.sync('swap-1')).resolves.toMatchObject({ phase: 'refundable' })
+    expect(await swap.listPending()).toHaveLength(1)
+    await expect(swap.refund('swap-1')).resolves.toMatchObject({ phase: 'refunded' })
+  })
+
+  it('stays refundable when the host records the funding afterwards', async () => {
+    const { swap } = await swapWith({ phase: 'created' })
+    status = 'swap.created'
+    paymentStatus = 'underpaid'
+    await expect(swap.sync('swap-1')).resolves.toMatchObject({ phase: 'refundable' })
+    await expect(swap.markLockupFunded('swap-1', 'funding')).resolves.toMatchObject({
+      phase: 'refundable',
+      lockupTxid: 'funding',
+    })
+  })
+
+  it('gives way once the maker locks its side, and never reopens a settled swap', () => {
+    expect(nextPhase('refundable', 'transaction.server.mempool', 'confirmed')).toBe('server_locking')
+    expect(nextPhase('lockup_funded', 'transaction.server.confirmed', 'overpaid')).toBe('server_locked')
+    expect(nextPhase('refunded', 'swap.created', 'underpaid')).toBe('refunded')
+    expect(nextPhase('lockup_funded', 'swap.created', 'detected')).toBe('lockup_funded')
   })
 })
 

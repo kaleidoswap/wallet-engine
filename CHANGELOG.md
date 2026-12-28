@@ -56,6 +56,8 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 - **Behaviour change:** `BoltzChainSwap.listPending()` keeps a broadcast claim or
   refund (`settlementPending`) until it is seen confirmed. `sync` checks it, and
   `claim` / `refund` build it again when the chain does not know it.
+- A chain swap funded with the wrong amount becomes `refundable` at the next
+  `sync`, from the maker's `paymentStatus`.
 - Creating a chain swap under an id already on record is refused
   (`SWAP_ID_CONFLICT`). Configured claim guards also reach the SDK.
 - Spark invoices encode the expiry they report, one hour by default. Spark
