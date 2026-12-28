@@ -35,6 +35,9 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 - `disconnect()` cancels a `connect()` still in progress, which then rejects,
   and overlapping `connect()` calls keep only the latest. A session's invoice
   lookups, caches and swap funding are dropped with it.
+- `BarkAdapter` reports an Ark payment as `pending` after submission, confirms a
+  Lightning payment only with a matching preimage, checks a new invoice against
+  the requested amount, and refuses `feeRate` on `sendBtcOnchain`.
 
 ### Fixed
 

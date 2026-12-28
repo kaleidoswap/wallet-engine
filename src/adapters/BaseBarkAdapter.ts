@@ -10,7 +10,8 @@ import { classifyDestination } from '../router/destination.js'
 import { IProtocolAdapter, type ProtocolConfig } from './IProtocolAdapter'
 import type { BarkClient, BarkWalletPort } from '../lib/bark-client.js'
 import { SharedClientConnection, sessionSupersededError, type WalletSessionToken } from '../lib/wallet-session.js'
-import { decodeBolt11Invoice, validateBolt11Invoice } from '../lib/bolt11'
+import { decodeBolt11Invoice, validateBolt11Invoice, type Bolt11ValidationPolicy } from '../lib/bolt11'
+import { preimageMatchesPaymentHash } from '../lightning/preimages'
 import { applyTransactionFilter } from '../lib/transaction-filter'
 import { PROTOCOL_OPERATIONS } from '../capabilities/operations'
 import { log } from '../lib/log'
@@ -73,6 +74,25 @@ function movementStatus(movement: Movement): TransactionStatus {
     default:
       return movement.completedAt ? 'confirmed' : 'pending'
   }
+}
+
+const MAX_SATS = 2_100_000_000_000_000
+
+function requireSats(amount: number | undefined, what: string): number {
+  if (!Number.isSafeInteger(amount) || amount! <= 0 || amount! > MAX_SATS) {
+    throw new ValidationError(`${what} requires a positive whole amount in sats`, 'BARK')
+  }
+  return amount!
+}
+
+/** The BOLT11 network of each Bark network. */
+const INVOICE_NETWORKS: Partial<Record<string, Bolt11ValidationPolicy['expectedNetworkId']>> = {
+  bitcoin: 'bitcoin',
+  mainnet: 'bitcoin',
+  testnet: 'testnet',
+  signet: 'signet',
+  mutinynet: 'signet',
+  regtest: 'regtest',
 }
 
 export class BaseBarkAdapter implements IProtocolAdapter {
@@ -311,11 +331,12 @@ export class BaseBarkAdapter implements IProtocolAdapter {
   }
 
   async createInvoice(request: InvoiceRequest): Promise<Invoice> {
-    if (!request.amount || request.amount <= 0) {
-      throw new ValidationError('Bark Lightning invoices require an amount in sats', 'BARK')
-    }
-    const invoice = await this.wallet().bolt11Invoice({ amountSats: request.amount })
+    const amount = requireSats(request.amount, 'A Bark Lightning invoice')
+    const invoice = await this.wallet().bolt11Invoice({ amountSats: amount })
     const decoded = decodeBolt11Invoice(invoice.invoice)
+    if (decoded.paymentHash !== invoice.paymentHash || Number(decoded.amountSat) !== amount) {
+      throw new ValidationError('Bark invoice does not match the requested amount', 'BARK')
+    }
     return {
       invoice: invoice.invoice,
       paymentHash: invoice.paymentHash,
@@ -349,11 +370,9 @@ export class BaseBarkAdapter implements IProtocolAdapter {
 
     if (request.maxFeeSats !== undefined) throw new CapabilityError('Bark cannot enforce a payment fee cap', 'BARK')
     if (classifyDestination(target).kind === 'BTC_ONCHAIN') {
-      if (!Number.isSafeInteger(request.amount) || request.amount! <= 0 || request.amount! > 2_100_000_000_000_000) {
-        throw new ValidationError('An on-chain send requires positive integer satoshis', 'BARK')
-      }
-      const { txid } = await this.wallet().sendOnchain(target, request.amount!)
-      return { paymentHash: txid, txid, amount: request.amount!, fee: 0, feeKnown: false, status: 'pending', timestamp: Date.now() }
+      const amount = requireSats(request.amount, 'An on-chain send')
+      const { txid } = await this.wallet().sendOnchain(target, amount)
+      return { paymentHash: txid, txid, amount, fee: 0, feeKnown: false, status: 'pending', timestamp: Date.now() }
     }
     if (isLightningInvoice(target)) return this.payLightning(target, request.amount)
     if (this.client.isBarkAddress(target)) return this.payArkoor(target, request.amount)
@@ -368,16 +387,10 @@ export class BaseBarkAdapter implements IProtocolAdapter {
     const properties = await this.wallet().properties()
     // The wasm bindings name networks with capitalized literals.
     const barkNetwork = String(properties.network).toLowerCase()
-    const expectedNetworkId =
-      barkNetwork === 'mutinynet'
-        ? 'signet'
-        : barkNetwork === 'regtest'
-          ? 'regtest'
-          : barkNetwork === 'testnet'
-            ? 'testnet'
-            : barkNetwork === 'signet'
-              ? 'signet'
-              : 'bitcoin'
+    const expectedNetworkId = INVOICE_NETWORKS[barkNetwork]
+    if (!expectedNetworkId) {
+      throw new ValidationError(`Unknown Bark network: ${barkNetwork}`, 'BARK')
+    }
     const decoded = validateBolt11Invoice(stripped, {
       expectedNetworkId,
       nowUnixSeconds: Math.floor(Date.now() / 1000),
@@ -389,10 +402,7 @@ export class BaseBarkAdapter implements IProtocolAdapter {
     if (fixedAmount !== undefined && amount !== undefined && amount !== fixedAmount) {
       throw new ValidationError('Amount override does not match the invoice', 'BARK')
     }
-    const payAmount = fixedAmount ?? amount
-    if (payAmount === undefined || payAmount <= 0) {
-      throw new ValidationError('A Lightning payment requires an amount in sats', 'BARK')
-    }
+    const payAmount = requireSats(fixedAmount ?? amount, 'A Lightning payment')
     const status = await this.wallet().payLightningInvoice({
       invoice: stripped,
       // An amount-bearing invoice is paid on its own terms; only an
@@ -400,29 +410,33 @@ export class BaseBarkAdapter implements IProtocolAdapter {
       amountSats: fixedAmount === undefined ? payAmount : undefined,
       wait: true,
     })
-    const paid = status.type === 'paid'
+    // wasm-bindgen leaks the Rust field name on this variant: `payment_hash`,
+    // not `paymentHash`.
+    const paid =
+      status.type === 'paid' &&
+      status.payment_hash === decoded.paymentHash &&
+      preimageMatchesPaymentHash(status.preimage, decoded.paymentHash)
     return {
-      // wasm-bindgen leaks the Rust field name on this variant: `payment_hash`,
-      // not `paymentHash`.
-      paymentHash: paid ? status.payment_hash : decoded.paymentHash,
+      paymentHash: decoded.paymentHash,
       preimage: paid ? status.preimage : undefined,
       amount: payAmount,
       fee: 0,
+      feeKnown: false,
       status: paid ? 'confirmed' : status.type === 'inProgress' ? 'pending' : 'unknown',
       timestamp: Date.now(),
     }
   }
 
-  private async payArkoor(address: string, amount?: number): Promise<PaymentResult> {
-    if (!amount || amount <= 0) {
-      throw new ValidationError('An ark payment requires an amount in sats', 'BARK')
-    }
+  private async payArkoor(address: string, requested?: number): Promise<PaymentResult> {
+    const amount = requireSats(requested, 'An ark payment')
+    // Resolves on submission; the movement settles later.
     await this.wallet().sendArkoorPayment(address, amount)
     return {
       paymentHash: '',
       amount,
       fee: 0,
-      status: 'confirmed',
+      feeKnown: false,
+      status: 'pending',
       timestamp: Date.now(),
     }
   }
@@ -432,7 +446,9 @@ export class BaseBarkAdapter implements IProtocolAdapter {
     try {
       const send = await wallet.lightningSendState(paymentHash)
       if (send.type === 'paid') {
-        return { paymentHash, status: 'confirmed', timestamp: Date.now() }
+        const proven =
+          send.payment_hash === paymentHash.toLowerCase() && preimageMatchesPaymentHash(send.preimage, paymentHash)
+        return { paymentHash, status: proven ? 'confirmed' : 'unknown', timestamp: Date.now() }
       }
       if (send.type === 'inProgress') {
         return { paymentHash, status: 'pending', timestamp: Date.now() }
@@ -461,11 +477,11 @@ export class BaseBarkAdapter implements IProtocolAdapter {
   // On-chain (IOnchainOperations)
   // ==========================================================================
 
-  async sendBtcOnchain(params: { address: string; amount: number }): Promise<unknown> {
-    if (!params.amount || params.amount <= 0) {
-      throw new ValidationError('An on-chain send requires an amount in sats', 'BARK')
+  async sendBtcOnchain(params: { address: string; amount: number; feeRate?: number }): Promise<unknown> {
+    if (params.feeRate !== undefined) {
+      throw new CapabilityError('Bark on-chain sends do not take a fee rate', 'BARK')
     }
-    const { txid } = await this.wallet().sendOnchain(params.address, params.amount)
+    const { txid } = await this.wallet().sendOnchain(params.address, requireSats(params.amount, 'An on-chain send'))
     return { txid }
   }
 
@@ -493,9 +509,7 @@ export class BaseBarkAdapter implements IProtocolAdapter {
   }
 
   async boardAmount(amountSats: number): Promise<Record<string, unknown>> {
-    if (!amountSats || amountSats <= 0) {
-      throw new ValidationError('Boarding requires an amount in sats', 'BARK')
-    }
+    requireSats(amountSats, 'Boarding')
     const terms = await this.boardingTerms()
     if (amountSats < terms.minBoardAmountSats) {
       throw new ValidationError(
