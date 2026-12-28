@@ -22,6 +22,9 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ### Changed
 
+- The optional `kaleidoswap` peer accepts 0.20.x as well as 0.18.x and 0.19.x.
+  No engine API changes, and swaps already on record keep working. With 0.20 a
+  maker `baseUrl` must use HTTPS, except on a loopback host.
 - **Breaking:** a swap quote requested by `toAmount` alone requires
   `maxFromAmount` (`MAX_FROM_AMOUNT_REQUIRED`).
 - **Breaking:** chain swap creation requires a source-chain `refundAddress`.
