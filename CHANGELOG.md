@@ -7,6 +7,8 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+## [1.0.0-beta.119] - 2026-12-29
+
 ### Added
 
 - `ArkadeWdkAdapter` takes `derivation`. `'BIP86_HARDENED'` opens the same
