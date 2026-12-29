@@ -173,10 +173,8 @@ export interface PaymentRequest {
   invoice: string
   amount?: number
   /**
-   * Cap on routing fee for Lightning sends (sats). Some protocols (Spark)
-   * require it: Spark spends `principal + maxFeeSats` (default 1000 sats when
-   * omitted; the legacy `maxFee` alias is still read), and a configured spend
-   * policy authorises that total, so bound it to stay within a cap.
+   * Cap on routing fee for Lightning sends (sats). Protocols that debit the
+   * fee on top of the principal include this ceiling in spend-policy checks.
    */
   maxFeeSats?: number
 }
@@ -268,6 +266,12 @@ export interface QuoteRequest {
   toAsset: string
   fromAmount?: number
   toAmount?: number
+  /**
+   * The most the caller will give, in the units of `fromAmount`. A quote above
+   * it is refused. Required when the request names only `toAmount`, which sets no
+   * limit on the input by itself.
+   */
+  maxFromAmount?: number
 }
 
 export interface Quote {

@@ -6,7 +6,8 @@ import { IProtocolAdapter, type ProtocolConfig } from "./IProtocolAdapter";
 import { log } from "../lib/log";
 import { isBtcAssetId } from "../lib/asset-id";
 import { kaleidoClientManager } from "../lib/kaleido-client-manager";
-import { assertOwnedSession, type WalletSessionToken } from "../lib/wallet-session";
+import { requireBaseUnits, resolveInvoiceAssetTerms } from "../lib/invoice-asset-terms";
+import { assertOwnedSession, sessionSupersededError, type WalletSessionToken } from "../lib/wallet-session";
 import {
   KaleidoError,
   APIError,
@@ -44,13 +45,14 @@ import {
   Quote,
   SwapResult,
   ProtocolError,
+  CapabilityError,
   ConnectionError,
   InsufficientBalanceError,
 } from "../types/base";
 import { RgbConfig } from "../types/rgb";
 import { PROTOCOL_OPERATIONS } from "../capabilities/operations";
 import { resolveRgbFeeRatePolicy, type FeeUrgency } from "../lib/rgb-fee-policy";
-import { toSwapAmount, validateSwapQuoteTerms, verifySwapstring } from "../lib/swap-money";
+import { assertSwapQuoteRequest, toSwapAmount, validateSwapQuoteTerms, verifySwapstring } from "../lib/swap-money";
 import { mapPaymentStatus, mapSwapStatus } from "../lib/rgb-helpers";
 import { roundedMsatToSat, toSafeAmountNumber } from "../lightning/amounts";
 import { decodeBolt11, decodeBolt11Invoice } from "../lib/bolt11";
@@ -64,9 +66,30 @@ import {
 } from "../lib/rgb-converters";
 import {
   KaleidoswapSwapStore,
+  isTerminalSwapState,
   kaleidoswapNow,
   type KaleidoswapSwapRecord,
 } from "../swap/kaleidoswap-swap-store";
+
+/** The engine's names for the networks an RLN node reports. */
+const NODE_NETWORKS: Record<string, string> = {
+  Mainnet: "mainnet",
+  Testnet: "testnet",
+  Testnet4: "testnet4",
+  Signet: "signet",
+  SignetCustom: "signet",
+  Regtest: "regtest",
+};
+
+/** Identifies a maker in swap records, without credentials or query. */
+function makerIssuer(makerUrl: string): string {
+  try {
+    const url = new URL(makerUrl);
+    return `${url.origin}${url.pathname}`.replace(/\/+$/, "");
+  } catch {
+    return makerUrl;
+  }
+}
 
 /**
  * RGB Protocol Adapter Implementation using Kaleido SDK
@@ -86,6 +109,7 @@ export class RgbAdapter implements IProtocolAdapter {
    * closed instead of spending through the replacement node.
    */
   private session: WalletSessionToken | null = null;
+  private connectAttempt = 0;
   private swapStore: KaleidoswapSwapStore | null = null;
   private swapStoreIdentity: string | null = null;
   /** Hot cache only; durable records are authoritative across restarts. */
@@ -116,9 +140,9 @@ export class RgbAdapter implements IProtocolAdapter {
     );
 
     // Drop the previous binding before the singleton replaces the client.
-    this.connected = false;
-    this.session = null;
-    this.config = null;
+    const attempt = ++this.connectAttempt;
+    this.clearSession();
+    let installed: WalletSessionToken | null = null;
     try {
       // Initialize Kaleido SDK client (maker URL is optional, transport-independent)
       const session = kaleidoClientManager.initialize({
@@ -132,6 +156,7 @@ export class RgbAdapter implements IProtocolAdapter {
       if (!session) {
         throw new Error("client initialization installed nothing");
       }
+      installed = session;
       this.session = session;
 
       const client = this.nodeClient();
@@ -148,6 +173,8 @@ export class RgbAdapter implements IProtocolAdapter {
         throw httpErr;
       }
 
+      // A disconnect() or a later connect() during the handshake wins.
+      if (this.session !== session) throw sessionSupersededError("RGB_LN");
       this.config = rgbConfig;
       this.connected = true;
 
@@ -171,10 +198,8 @@ export class RgbAdapter implements IProtocolAdapter {
       // Revoke the initialized node client when its connection handshake fails —
       // but only the one this attempt installed, never a client a later
       // connect() on another instance now owns.
-      this.connected = false;
-      this.config = null;
-      if (kaleidoClientManager.ownsSession(this.session)) kaleidoClientManager.reset();
-      this.session = null;
+      if (kaleidoClientManager.ownsSession(installed)) kaleidoClientManager.reset();
+      if (attempt === this.connectAttempt) this.clearSession();
       const msg = error instanceof Error ? error.message : String(error);
       log.error(`[RgbAdapter] connect() failed: ${msg}`);
       throw new ConnectionError(
@@ -192,14 +217,18 @@ export class RgbAdapter implements IProtocolAdapter {
    */
   async disconnect(): Promise<void> {
     const owned = kaleidoClientManager.ownsSession(this.session);
+    this.clearSession();
+    if (owned) kaleidoClientManager.reset();
+    log.info("[RgbAdapter] Disconnected");
+  }
+
+  private clearSession(): void {
     this.connected = false;
     this.session = null;
     this.config = null;
     this.swapStore = null;
     this.swapStoreIdentity = null;
-    this.swapAccessTokens.clear();
-    if (owned) kaleidoClientManager.reset();
-    log.info("[RgbAdapter] Disconnected");
+    this.swapAccessTokens = new Map();
   }
 
   isConnected(): boolean {
@@ -235,7 +264,7 @@ export class RgbAdapter implements IProtocolAdapter {
     const info: ConnectionInfo = {
       protocol: "RGB_LN",
       connected: true,
-      network: this.config?.network || "regtest",
+      network: this.config?.network,
     };
 
     // Try to get node info if node is configured
@@ -245,6 +274,7 @@ export class RgbAdapter implements IProtocolAdapter {
         const nodeInfo = await client.rln.getNodeInfo();
         const networkInfo = await client.rln.getNetworkInfo();
         info.nodeId = nodeInfo.pubkey || "";
+        info.network ??= NODE_NETWORKS[networkInfo.network] ?? String(networkInfo.network ?? "unknown");
         info.blockHeight = networkInfo.height || 0;
         info.syncStatus = {
           synced: true,
@@ -598,6 +628,9 @@ export class RgbAdapter implements IProtocolAdapter {
 
   async sendPayment(request: PaymentRequest): Promise<PaymentResult> {
     this.assertNodeConnected();
+    if (request.maxFeeSats !== undefined) {
+      throw new CapabilityError("RGB Lightning payments do not take a routing-fee limit", "RGB_LN");
+    }
 
     try {
       const client = this.nodeClient();
@@ -620,6 +653,10 @@ export class RgbAdapter implements IProtocolAdapter {
           sendParams.amt_msat = request.amount * 1000;
         }
       }
+      Object.assign(
+        sendParams,
+        await resolveInvoiceAssetTerms(request, () => this.decodeInvoice(request.invoice)),
+      );
       const result = (await (
         client.rln.sendPayment as (body: Record<string, unknown>) => Promise<unknown>
       )(sendParams)) as SendPaymentResponse;
@@ -641,14 +678,20 @@ export class RgbAdapter implements IProtocolAdapter {
 
   async payKeysend(request: KeysendRequest): Promise<PaymentResult> {
     this.assertNodeConnected();
+    const amountMsat = requireBaseUnits(request.amount, "amount");
+    if ((request.assetId == null) !== (request.assetAmount == null)) {
+      throw new ProtocolError("Asset keysend needs both assetId and assetAmount", "RGB_LN", "BAD_AMOUNT");
+    }
+    const assetAmount =
+      request.assetAmount == null ? undefined : requireBaseUnits(request.assetAmount, "assetAmount");
 
     try {
       const client = this.nodeClient();
       const result = (await client.rln.keysend({
         dest_pubkey: request.pubkey,
-        amt_msat: request.amount,
+        amt_msat: amountMsat,
         asset_id: request.assetId,
-        asset_amount: request.assetAmount,
+        asset_amount: assetAmount,
       })) as KeysendResponse;
 
       return {
@@ -1019,6 +1062,7 @@ export class RgbAdapter implements IProtocolAdapter {
         "MAKER_NOT_CONFIGURED",
       );
     }
+    assertSwapQuoteRequest(request);
 
     try {
       const client = this.nodeClient();
@@ -1126,16 +1170,21 @@ export class RgbAdapter implements IProtocolAdapter {
     let recordStore: KaleidoswapSwapStore | null = null;
     let recordId: string | null = null;
     let executionAttempted = false;
-    let quoteClaimed = false;
+    let releaseClaim: (() => void) | null = null;
+    const maker = makerIssuer(this.config.makerUrl);
     try {
+      const session = this.session;
+      const accessTokens = this.swapAccessTokens;
       const client = this.nodeClient();
       const rln = client.rln as unknown as {
         whitelistSwap(body: { swapstring: string }): Promise<void>;
         getTakerPubkey(): Promise<string>;
       };
       const takerPubkey = await rln.getTakerPubkey();
+      if (this.session !== session) throw sessionSupersededError("RGB_LN");
       recordStore = this.recordStore(takerPubkey);
-      if (!recordStore.tryClaim(rfqId)) {
+      releaseClaim = await recordStore.claim(rfqId);
+      if (!releaseClaim) {
         throw new ProtocolError(
           `Swap quote ${rfqId} is already executing`,
           "RGB_LN",
@@ -1143,7 +1192,6 @@ export class RgbAdapter implements IProtocolAdapter {
           { quoteId: rfqId },
         );
       }
-      quoteClaimed = true;
       const previous = await recordStore.getByQuoteId(rfqId);
       if (previous) {
         throw new ProtocolError(
@@ -1169,6 +1217,7 @@ export class RgbAdapter implements IProtocolAdapter {
       await recordStore.save({
         quoteId: rfqId,
         paymentHash: init.payment_hash,
+        maker,
         accessToken: init.access_token ?? undefined,
         fromAsset: quote.fromAsset,
         fromAmount: quote.fromAmount,
@@ -1198,7 +1247,7 @@ export class RgbAdapter implements IProtocolAdapter {
 
       const accessToken = init.access_token ?? undefined;
       await recordStore.update(rfqId, { state: "pending", updatedAt: kaleidoswapNow() });
-      if (accessToken) this.swapAccessTokens.set(init.payment_hash, accessToken);
+      if (accessToken) accessTokens.set(init.payment_hash, accessToken);
       return {
         swapId: init.payment_hash,
         paymentHash: init.payment_hash,
@@ -1220,30 +1269,49 @@ export class RgbAdapter implements IProtocolAdapter {
       }
       throw this.handleSdkError(error, "Failed to execute swap");
     } finally {
-      if (quoteClaimed && recordStore) recordStore.releaseClaim(rfqId);
+      releaseClaim?.();
     }
   }
 
-  /** `swapId` is the atomic swap's payment hash. */
+  /**
+   * `swapId` is the atomic swap's payment hash. A record that does not name its
+   * maker (older releases) is looked up without its stored token, and stays
+   * incomplete: pass `accessToken` from `listIncompleteSwaps()` once the
+   * configured maker is known to be the one that issued it.
+   */
   async getSwapStatus(swapId: string, accessToken?: string): Promise<SwapResult> {
     this.assertConnected();
 
     try {
+      const session = this.session;
+      const accessTokens = this.swapAccessTokens;
+      const makerUrl = this.config?.makerUrl;
       const client = this.nodeClient();
       let recordStore = this.swapStore;
       if (!recordStore) {
         try {
           const takerPubkey = await (client.rln as any).getTakerPubkey();
-          if (takerPubkey) recordStore = this.recordStore(takerPubkey);
+          if (takerPubkey && this.session === session) recordStore = this.recordStore(takerPubkey);
         } catch {
           // Preserve legacy status lookup when an older node cannot expose a
           // public taker identity; caller-supplied tokens still work.
         }
       }
       const record = recordStore ? await recordStore.find(swapId) : null;
+      // Only the maker that issued a swap knows it, and only it may see its token.
+      if (record?.maker && makerUrl && record.maker !== makerIssuer(makerUrl)) {
+        throw new ProtocolError(
+          `Swap ${swapId} was made with another maker; connect to it to continue`,
+          "RGB_LN",
+          "SWAP_MAKER_MISMATCH",
+          { maker: record.maker },
+        );
+      }
+      const issuerKnown = !!record?.maker && !!makerUrl;
+      const storedToken = issuerKnown ? record.accessToken : undefined;
       const status = await client.maker.getAtomicSwapStatus({
         payment_hash: swapId,
-        access_token: accessToken ?? record?.accessToken ?? this.swapAccessTokens.get(swapId) ?? "",
+        access_token: accessToken ?? storedToken ?? accessTokens.get(swapId) ?? "",
       });
       const swap = (status.swap ?? status) as {
         status?: string;
@@ -1253,17 +1321,19 @@ export class RgbAdapter implements IProtocolAdapter {
         to_asset?: string | null;
       };
 
-      const mappedStatus = mapSwapStatus(swap?.status);
-      if (recordStore && record) {
-        await recordStore.update(record.quoteId, {
+      let mappedStatus = mapSwapStatus(swap?.status);
+      if (recordStore && record && (issuerKnown || !isTerminalSwapState(mappedStatus))) {
+        const updated = await recordStore.update(record.quoteId, {
           state: mappedStatus,
           updatedAt: kaleidoswapNow(),
         });
+        const state = updated?.state;
+        if (state && isTerminalSwapState(state)) mappedStatus = state;
       }
       return {
         swapId,
         paymentHash: swapId,
-        accessToken: accessToken ?? record?.accessToken,
+        accessToken: accessToken ?? storedToken,
         status: mappedStatus,
         quote: {
           id: swapId,
@@ -1288,8 +1358,10 @@ export class RgbAdapter implements IProtocolAdapter {
 
   async listIncompleteSwaps(): Promise<KaleidoswapSwapRecord[]> {
     this.assertConnected();
+    const session = this.session;
     const client = this.nodeClient();
     const takerPubkey = await (client.rln as any).getTakerPubkey();
+    if (this.session !== session) throw sessionSupersededError("RGB_LN");
     if (!takerPubkey) {
       throw new ProtocolError(
         "Node did not provide a wallet identity for swap recovery",

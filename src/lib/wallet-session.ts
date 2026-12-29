@@ -106,6 +106,11 @@ export class WalletSessionGuard {
     this.slots.clear()
   }
 
+  /** True while `promise` is the attempt `slotName` is waiting for. */
+  isPending(slotName: string, promise: Promise<unknown>): boolean {
+    return this.slots.get(slotName)?.promise === promise
+  }
+
   /** Run or share initialization for one wallet key; never pass the raw secret. */
   begin<T>(slotName: string, key: unknown, run: (attempt: SessionAttempt) => Promise<T>): Promise<T> {
     const current = this.slots.get(slotName)
@@ -186,6 +191,61 @@ export class ClientOwnership {
   /** True only for the token of the client installed right now. */
   owns(token: WalletSessionToken | null | undefined): boolean {
     return token != null && this.token !== null && token === this.token
+  }
+}
+
+/** What `SharedClientConnection` needs from a client manager. */
+export interface SharedClient {
+  ownsSession(token: WalletSessionToken | null | undefined): boolean
+  /** Tear down the installed client. */
+  release(): Promise<void>
+  /** Supersede the initialization behind `pending`, unless a newer one replaced it. */
+  cancelInitialize?(pending: Promise<WalletSessionToken | null>): Promise<void>
+}
+
+/**
+ * One adapter's connect() calls on a client manager it may share. A
+ * disconnect() that lands while a connect() is still opening the client must
+ * win: without a token yet the adapter owns nothing it could tear down, so the
+ * pending install is tracked here instead.
+ */
+export class SharedClientConnection {
+  private teardowns = 0
+  private pending: Promise<WalletSessionToken | null> | null = null
+
+  constructor(private readonly client: SharedClient) {}
+
+  /**
+   * Hand the token of a live install to `bind`, or throw when nothing usable was
+   * installed. `bind` runs in the same tick as the last check, so no teardown
+   * can fall between the two.
+   */
+  async open(
+    start: () => Promise<WalletSessionToken | null>,
+    bind: (token: WalletSessionToken) => void,
+  ): Promise<void> {
+    const teardowns = this.teardowns
+    const pending = start()
+    this.pending = pending
+    let token: WalletSessionToken | null
+    try {
+      token = await pending
+    } finally {
+      if (this.pending === pending) this.pending = null
+    }
+    if (teardowns !== this.teardowns && this.client.ownsSession(token)) await this.client.release()
+    if (!token || !this.client.ownsSession(token)) {
+      throw new Error('wallet initialization was superseded by a teardown; nothing was installed')
+    }
+    bind(token)
+  }
+
+  /** Abandon a pending `open()`. Call from disconnect() before anything is awaited. */
+  async cancel(): Promise<void> {
+    this.teardowns++
+    const pending = this.pending
+    this.pending = null
+    if (pending) await this.client.cancelInitialize?.(pending)
   }
 }
 

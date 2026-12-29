@@ -38,7 +38,7 @@ import { getCapabilities } from '../../capabilities'
 import { PROTOCOL_OPERATIONS } from '../../capabilities/operations'
 import { loadWdkModule } from './moduleLoader'
 import { rgbBtcAsset, rgbNiaAsset, rgbAssetBalance, RGB_L1_PROFILE } from './RgbCore'
-import { BaseWdkAdapter } from './BaseWdkAdapter'
+import { BaseWdkAdapter, type ConnectionAttempt } from './BaseWdkAdapter'
 import { applyTransactionFilter } from '../../lib/transaction-filter'
 
 export interface RgbLibAdapterConfig extends BaseProtocolConfig {
@@ -63,20 +63,30 @@ export class RgbLibWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter
     const cfg = config as RgbLibAdapterConfig
     if (!cfg.mnemonic) throw new ProtocolError('RgbLibWdkAdapter requires a mnemonic', 'RGB_L1', 'CONFIG')
     if (!cfg.dataDir) throw new ProtocolError('RgbLibWdkAdapter requires a dataDir', 'RGB_L1', 'CONFIG')
-    await this.releasePreviousConnection()
-    this.network = cfg.network ?? 'mainnet'
+    await this.openConnection((attempt) => this.openWallet(cfg, attempt))
+  }
+
+  private async openWallet(cfg: RgbLibAdapterConfig, attempt: ConnectionAttempt): Promise<void> {
+    const network = cfg.network ?? 'mainnet'
     // @ts-ignore — declared as an optional dep; resolved at runtime.
     const mod = await loadWdkModule('@utexo/wdk-wallet-rgb', () => import('@utexo/wdk-wallet-rgb'))
     const WalletManagerRgb = mod.WalletManagerRgb ?? mod.default ?? mod
-    this.manager = new WalletManagerRgb(cfg.mnemonic, {
-      network: this.network,
+    const manager = new WalletManagerRgb(cfg.mnemonic, {
+      network,
       dataDir: cfg.dataDir,
       indexerUrl: cfg.indexerUrl,
       transportEndpoint: cfg.transportEndpoint,
     })
-    this.account = await this.manager.getAccount()
+    attempt.onAbandon(() => manager.dispose?.())
+    const account = await manager.getAccount()
+    attempt.onAbandon(() => account?.dispose?.())
+    attempt.assertCurrent()
     // Registration is part of readiness; an unregistered wallet cannot serve reads.
-    await this.account.registerWallet?.()
+    await account.registerWallet?.()
+    attempt.assertCurrent()
+    this.manager = manager
+    this.account = account
+    this.network = network
     this.connected = true
   }
 

@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { BarkAdapter } from '../src/adapters/BarkAdapter'
 import { barkClientManager, setBarkModuleLoader } from '../src/lib/bark-client-manager'
-import { bolt11Fixture, TEST_PAYMENT_HASH } from './fixtures/bolt11'
+import { bolt11Fixture, TEST_PAYMENT_HASH, TEST_PREIMAGE } from './fixtures/bolt11'
 import type { BarkConfig } from '../src/types/bark'
 
 /**
@@ -59,7 +59,7 @@ function fakeWallet(overrides: Record<string, unknown> = {}) {
       .mockResolvedValue({ invoice: INVOICE, paymentHash: PAYMENT_HASH, amountSats: 1000 }),
     payLightningInvoice: vi
       .fn()
-      .mockResolvedValue({ type: 'paid', payment_hash: PAYMENT_HASH, preimage: 'de'.repeat(32) }),
+      .mockResolvedValue({ type: 'paid', payment_hash: PAYMENT_HASH, preimage: TEST_PREIMAGE }),
     sendArkoorPayment: vi.fn().mockResolvedValue(undefined),
     sendOnchain: vi.fn().mockResolvedValue('txid-1'),
     broadcastTx: vi.fn().mockResolvedValue('txid-2'),
@@ -205,7 +205,11 @@ describe('BarkAdapter payments', () => {
     await adapter.connect(CONFIG as never)
 
     await expect(adapter.sendPayment({ invoice: BARK_ADDRESS })).rejects.toThrow(/amount/i)
-    await adapter.sendPayment({ invoice: BARK_ADDRESS, amount: 2_000 })
+    // Submitted, not settled: the movement completes later.
+    await expect(adapter.sendPayment({ invoice: BARK_ADDRESS, amount: 2_000 })).resolves.toMatchObject({
+      status: 'pending',
+      feeKnown: false,
+    })
     expect(wallet.sendArkoorPayment).toHaveBeenCalledWith(BARK_ADDRESS, 2_000)
   })
 
@@ -226,6 +230,55 @@ describe('BarkAdapter payments', () => {
     await expect(
       adapter.sendPayment({ invoice: 'not-a-payment-destination' }),
     ).rejects.toThrow(/Unsupported bark destination/)
+  })
+})
+
+describe('BarkAdapter checks what the wallet reports', () => {
+  const connected = async () => {
+    const adapter = new BarkAdapter()
+    await adapter.connect(CONFIG as never)
+    return adapter
+  }
+
+  it.each([
+    ['another payment hash', { type: 'paid', payment_hash: 'ab'.repeat(32), preimage: TEST_PREIMAGE }],
+    ['a preimage of another hash', { type: 'paid', payment_hash: PAYMENT_HASH, preimage: 'de'.repeat(32) }],
+  ])('does not confirm a payment on %s', async (_name, status) => {
+    wallet.payLightningInvoice.mockResolvedValue(status)
+    wallet.lightningSendState.mockResolvedValue(status)
+    const adapter = await connected()
+    const result = await adapter.sendPayment({ invoice: INVOICE })
+    expect(result).toMatchObject({ status: 'unknown', paymentHash: PAYMENT_HASH })
+    expect(result.preimage).toBeUndefined()
+    await expect(adapter.getPaymentStatus(PAYMENT_HASH)).resolves.toMatchObject({ status: 'unknown' })
+  })
+
+  it('refuses an invoice for another amount or payment hash', async () => {
+    const adapter = await connected()
+    await expect(adapter.createInvoice({ amount: 1_000 })).resolves.toMatchObject({ paymentHash: PAYMENT_HASH })
+    await expect(adapter.createInvoice({ amount: 2_000 })).rejects.toThrow(/does not match/)
+    wallet.bolt11Invoice.mockResolvedValue({ invoice: INVOICE, paymentHash: 'ab'.repeat(32), amountSats: 1000 })
+    await expect(adapter.createInvoice({ amount: 1_000 })).rejects.toThrow(/does not match/)
+  })
+
+  it('takes only positive whole satoshi amounts, and no fee rate', async () => {
+    const adapter = await connected()
+    for (const amount of [0, -1, 1.5, Number.NaN, 2 ** 53]) {
+      await expect(adapter.createInvoice({ amount })).rejects.toThrow(/whole amount/)
+      await expect(adapter.sendPayment({ invoice: BARK_ADDRESS, amount })).rejects.toThrow(/whole amount/)
+      await expect(adapter.sendBtcOnchain({ address: 'tb1q', amount })).rejects.toThrow(/whole amount/)
+    }
+    await expect(adapter.sendBtcOnchain({ address: 'tb1q', amount: 1_000, feeRate: 2 })).rejects.toThrow(/fee rate/)
+    expect(wallet.sendArkoorPayment).not.toHaveBeenCalled()
+    expect(wallet.sendOnchain).not.toHaveBeenCalled()
+  })
+
+  it('refuses to pay when the wallet network is unknown', async () => {
+    wallet.properties.mockResolvedValue({ network: 'Other', fingerprint: '6cdd67f0' })
+    const adapter = await connected()
+    const mainnet = bolt11Fixture({ hrp: 'lnbc10u', timestamp: Math.floor(Date.now() / 1000) })
+    await expect(adapter.sendPayment({ invoice: mainnet })).rejects.toThrow(/Unknown Bark network/)
+    expect(wallet.payLightningInvoice).not.toHaveBeenCalled()
   })
 })
 

@@ -16,10 +16,31 @@ export type KaleidoswapSwapState =
   | 'cancelled'
   | 'unknown'
 
+export type TerminalSwapState = 'confirmed' | 'failed' | 'cancelled'
+
+export function isTerminalSwapState(state: KaleidoswapSwapState): state is TerminalSwapState {
+  return state === 'confirmed' || state === 'failed' || state === 'cancelled'
+}
+
+interface WebLocks {
+  request(
+    name: string,
+    options: { ifAvailable: true },
+    callback: (lock: unknown) => Promise<void> | void,
+  ): Promise<unknown>
+}
+
+function webLocks(): WebLocks | null {
+  const locks = (globalThis as { navigator?: { locks?: Partial<WebLocks> } }).navigator?.locks
+  return typeof locks?.request === 'function' ? (locks as WebLocks) : null
+}
+
 /** Durable, SDK-neutral recovery record for one approved KaleidoSwap RFQ. */
 export interface KaleidoswapSwapRecord {
   quoteId: string
   paymentHash?: string
+  /** The maker that issued the swap. Absent on records from older releases. */
+  maker?: string
   /** Bearer credential for maker status calls. Stored only in the host credential store. */
   accessToken?: string
   fromAsset: string
@@ -64,6 +85,39 @@ export class KaleidoswapSwapStore {
 
   private key(quoteId: string): string {
     return `${this.prefix}${digest(quoteId)}`
+  }
+
+  /**
+   * Claim a quote for one execution, in this process and, where the runtime has
+   * Web Locks, in every context of the origin. Returns the release, or null when
+   * the quote is already claimed.
+   */
+  async claim(quoteId: string): Promise<(() => void) | null> {
+    if (!this.tryClaim(quoteId)) return null
+    const releaseLocal = () => this.releaseClaim(quoteId)
+    const locks = webLocks()
+    if (!locks) return releaseLocal
+    try {
+      const releaseShared = await new Promise<(() => void) | null>((resolve, reject) => {
+        locks
+          .request(this.key(quoteId), { ifAvailable: true }, (lock) => {
+            if (!lock) return resolve(null)
+            return new Promise<void>((done) => resolve(() => done()))
+          })
+          .catch(reject)
+      })
+      if (!releaseShared) {
+        releaseLocal()
+        return null
+      }
+      return () => {
+        releaseShared()
+        releaseLocal()
+      }
+    } catch (error) {
+      releaseLocal()
+      throw error
+    }
   }
 
   /** Synchronous process-wide claim; call before the first async storage read. */
@@ -146,13 +200,15 @@ export class KaleidoswapSwapStore {
     const existing = await this.find(identifier)
     if (!existing) return null
     const updated = { ...existing, ...patch, quoteId: existing.quoteId, createdAt: existing.createdAt }
+    // A late, stale status never reopens a finished swap.
+    if (isTerminalSwapState(existing.state) && !isTerminalSwapState(updated.state)) {
+      updated.state = existing.state
+    }
     await this.write(updated)
     return updated
   }
 
   async listIncomplete(): Promise<KaleidoswapSwapRecord[]> {
-    return (await this.list()).filter(
-      (record) => record.state !== 'confirmed' && record.state !== 'failed' && record.state !== 'cancelled',
-    )
+    return (await this.list()).filter((record) => !isTerminalSwapState(record.state))
   }
 }

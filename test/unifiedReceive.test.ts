@@ -98,3 +98,24 @@ describe('receiveMethodsOf (S6 — surface methods, do not auto-pay)', () => {
     expect(receiveMethodsOf(parsed).length).toBeGreaterThan(1)
   })
 })
+
+describe('parseUnifiedReceiveURI parameters', () => {
+  it('matches keys case-insensitively', () => {
+    expect(parseUnifiedReceiveURI('BITCOIN:?AMOUNT=0.001&LIGHTNING=lnbc1pxyz')).toMatchObject({
+      amountBtc: 0.001,
+      lightningInvoice: 'lnbc1pxyz',
+    })
+  })
+
+  it('honours a supported required parameter and refuses an unsupported one', () => {
+    expect(parseUnifiedReceiveURI('bitcoin:bc1qexample?req-amount=0.5')?.amountBtc).toBe(0.5)
+    expect(parseUnifiedReceiveURI('bitcoin:bc1qexample?req-somethingnew=1')).toBeNull()
+    expect(parseUnifiedReceiveURI('bitcoin:bc1qexample?REQ-somethingnew=1')).toBeNull()
+    expect(parseUnifiedReceiveURI('bitcoin:bc1qexample?somethingnew=1')).not.toBeNull()
+  })
+
+  it('refuses a repeated amount', () => {
+    expect(parseUnifiedReceiveURI('bitcoin:bc1qexample?amount=1&amount=2')).toBeNull()
+    expect(parseUnifiedReceiveURI('bitcoin:bc1qexample?amount=1&AMOUNT=2')).toBeNull()
+  })
+})

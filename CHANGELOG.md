@@ -7,12 +7,79 @@ project adheres to [Semantic Versioning](https://semver.org/) (currently in a
 
 ## [Unreleased]
 
+## [1.0.0-beta.119] - 2026-12-29
+
 ### Added
 
 - `ArkadeWdkAdapter` takes `derivation`. `'BIP86_HARDENED'` opens the same
   wallet as `ArkadeAdapter`; the default, `'WDK_COMPAT'`, is unchanged. The two
   hold separate funds, so persist the choice per wallet and give each its own
   `storage`.
+- `decodePsbtMeta` also returns every output (amount, script and, when a network
+  is given, address), the input and output totals, the fee, and whether the PSBT
+  proves the input amounts (`inputAmountsVerified`).
+- `QuoteRequest.maxFromAmount` refuses a quote above that input.
+- `RgbLibWasmAdapter.hasUnsavedState()` tells whether the last change reached
+  storage; `persistState()` writes it again.
+
+### Changed
+
+- The optional `kaleidoswap` peer accepts 0.20.x as well as 0.18.x and 0.19.x.
+  No engine API changes, and swaps already on record keep working. With 0.20 a
+  maker `baseUrl` must use HTTPS, except on a loopback host.
+- **Breaking:** a swap quote requested by `toAmount` alone requires
+  `maxFromAmount` (`MAX_FROM_AMOUNT_REQUIRED`).
+- **Breaking:** chain swap creation requires a source-chain `refundAddress`.
+  Older records need an explicit source address before refunding.
+- Payment limits include the Lightning funding fee budget on Arkade and Spark.
+- RGB-L1 sends and previews require exact positive safe integers in base units.
+- **Behaviour change:** a policy with `maxAmountSat` now applies to `signPsbt`,
+  against the total of the PSBT's inputs. A PSBT over the limit, or whose
+  inputs do not prove their amounts, is refused. A non-taproot input needs
+  `nonWitnessUtxo`; for a taproot input `witnessUtxo` is enough.
+- A grant with `protocols` requires the request to name one of them.
+- `parseUnifiedReceiveURI` matches parameter names case-insensitively, honours
+  `req-` on the parameters it supports, and returns null for a URI that
+  requires any other parameter or repeats `amount`. The router offers no route
+  for such a URI.
+- `disconnect()` cancels a `connect()` still in progress, which then rejects,
+  and overlapping `connect()` calls keep only the latest. A session's invoice
+  lookups, caches and swap funding are dropped with it.
+- `BarkAdapter` reports an Ark payment as `pending` after submission, confirms a
+  Lightning payment only with a matching preimage, checks a new invoice against
+  the requested amount, and refuses `feeRate` on `sendBtcOnchain`.
+- **Behaviour change:** `RgbAdapter` and `RlnWdkAdapter` refuse `maxFeeSats`,
+  which the node cannot apply. Both take the asset terms of a payment in either
+  spelling and refuse terms the invoice contradicts.
+- A swap quote is bound to `toAmount` when the request names one, and may name
+  only that. Swap records carry their `maker`; a status lookup at another maker
+  is refused (`SWAP_MAKER_MISMATCH`), and a finished swap stays finished.
+- Records of older releases name no maker: their token is sent only when the
+  caller passes it, and they stay in `listIncompleteSwaps()`.
+- `RgbAdapter.getConnectionInfo` reports the node's network when the host
+  configured none.
+- **Behaviour change:** `BoltzChainSwap.listPending()` keeps a broadcast claim or
+  refund (`settlementPending`) until it is seen confirmed. `sync` checks it, and
+  `claim` / `refund` build it again when the chain does not know it.
+- A chain swap funded with the wrong amount becomes `refundable` at the next
+  `sync`, from the maker's `paymentStatus`.
+- Creating a chain swap under an id already on record is refused
+  (`SWAP_ID_CONFLICT`). Configured claim guards also reach the SDK.
+- Spark invoices encode the expiry they report, one hour by default. Spark
+  on-chain withdrawals through `sendPayment` honour `maxFeeSats`.
+- The Arkade adapters refuse `feeRate` on `sendBtcOnchain`, which they cannot
+  apply. `ArkadeAdapter` selects coins from the SDK's spendable set.
+- Esplora responses are limited to 16 MiB, and amounts display at most 255
+  fractional digits.
+
+### Fixed
+
+- `ArkadeAdapter` uses the configured `eventSource`.
+- Chain swap refunds use the credential of the swap and fall back to the script
+  path. Lockups funded after a swap failed are listed as refundable.
+- Lightning over Arkade: funding re-reads the swap record, a cancelled send with
+  a funded lockup can be refunded, and funding markers of older releases are kept.
+- `SparkWdkAdapter` reports expired and returned transfers as `failed`.
 
 ## [1.0.0-beta.118] - 2026-12-23
 

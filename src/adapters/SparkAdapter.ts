@@ -17,7 +17,7 @@ import {
 import { IProtocolAdapter, type ProtocolConfig } from "./IProtocolAdapter";
 import { log } from "../lib/log";
 import { decodeBolt11 } from "../lib/bolt11";
-import { resolveSparkMaxFeeSats, sparkOnchainFeeCap } from "../lib/spark-fee-budget";
+import { assertWithinCallerFee, resolveSparkMaxFeeSats, sparkOnchainFeeCap } from "../lib/spark-fee-budget";
 import {
   type SentTokenTxRecord,
   loadSentTokenRecords,
@@ -25,7 +25,7 @@ import {
   saveSentTokenRecord,
 } from "../lib/spark-sent-token-records";
 import { sparkClientManager } from "../lib/spark-client-manager";
-import { assertOwnedSession, type WalletSessionToken } from "../lib/wallet-session";
+import { SharedClientConnection, assertOwnedSession, type WalletSessionToken } from "../lib/wallet-session";
 import { sweepWindow } from "../lib/spark-deposit-sweep-window";
 import { claimStaticDeposits, supportsStaticDeposits } from "../lib/spark-static-deposit";
 import { SparkConfig, SparkTransfer } from "../types/spark";
@@ -109,6 +109,13 @@ export class SparkAdapter implements IProtocolAdapter {
    */
   private session: WalletSessionToken | null = null;
 
+  private readonly connection = new SharedClientConnection({
+    ownsSession: (token) => sparkClientManager.ownsSession(token),
+    release: () => sparkClientManager.disconnect(),
+    cancelInitialize: (pending) => sparkClientManager.cancelInitialize(pending),
+  });
+  private connectAttempt = 0;
+
   /** Maps Lightning invoice string → LightningReceiveRequest ID for status polling. */
   private invoiceRequestIds = new Map<string, string>();
 
@@ -125,20 +132,21 @@ export class SparkAdapter implements IProtocolAdapter {
 
     // Drop the previous binding and key material before the singleton tears
     // the previous wallet down for the re-init.
-    this.session = null;
-    this.config = null;
+    const attempt = ++this.connectAttempt;
+    this.clearSession();
     try {
-      const session = await sparkClientManager.initialize(sparkConfig);
-      if (!session) {
-        throw new Error("wallet initialization was superseded by a teardown; nothing was installed");
-      }
-      this.session = session;
-      this.config = sparkConfig;
+      await this.connection.open(
+        () => sparkClientManager.initialize(sparkConfig),
+        (session) => {
+          this.session = session;
+          this.config = sparkConfig;
+        },
+      );
       log.info("[SparkAdapter] Connected to Spark successfully");
     } catch (error: unknown) {
-      // Drop stale key material when a wallet-switch connection fails.
-      this.session = null;
-      this.config = null;
+      // Drop stale key material when a wallet-switch connection fails, but
+      // never the session a later connect() installed.
+      if (attempt === this.connectAttempt) this.clearSession();
       const msg = error instanceof Error ? error.message : String(error);
       throw new ConnectionError(`Failed to connect to Spark: ${msg}`, "SPARK", error);
     }
@@ -151,10 +159,18 @@ export class SparkAdapter implements IProtocolAdapter {
    */
   async disconnect(): Promise<void> {
     const owned = sparkClientManager.ownsSession(this.session);
+    this.clearSession();
+    const cancelled = this.connection.cancel();
+    if (owned) await sparkClientManager.disconnect();
+    await cancelled;
+    log.info("[SparkAdapter] Disconnected from Spark");
+  }
+
+  private clearSession(): void {
     this.session = null;
     this.config = null;
-    if (owned) await sparkClientManager.disconnect();
-    log.info("[SparkAdapter] Disconnected from Spark");
+    // A new map: a createInvoice() still in flight keeps writing to the old one.
+    this.invoiceRequestIds = new Map();
   }
 
   isConnected(): boolean {
@@ -598,6 +614,7 @@ export class SparkAdapter implements IProtocolAdapter {
 
     try {
       const wallet = this.wallet();
+      const requestIds = this.invoiceRequestIds;
       const result = await wallet.createLightningInvoice({
         amountSats: request.amount ?? 0,
         memo: request.description,
@@ -609,7 +626,7 @@ export class SparkAdapter implements IProtocolAdapter {
 
       // Store request ID for invoice status polling
       if (result.id && encodedInvoice) {
-        this.invoiceRequestIds.set(encodedInvoice, result.id);
+        requestIds.set(encodedInvoice, result.id);
       }
 
       const expiresAt = parseSdkExpiryMs(inv.expiresAt);
@@ -636,19 +653,18 @@ export class SparkAdapter implements IProtocolAdapter {
 
     try {
       const wallet = this.wallet();
+      const expiresAt = Date.now() + (request.expirySeconds ?? 3600) * 1000;
       const invoice = await wallet.createSatsInvoice({
         amount: request.amount || undefined,
         memo: request.description,
-        expiryTime: request.expirySeconds
-          ? new Date(Date.now() + request.expirySeconds * 1000)
-          : undefined,
+        expiryTime: new Date(expiresAt),
       });
 
       return {
         invoice: invoice as string,
         paymentHash: "",
         amount: request.amount,
-        expiresAt: Date.now() + (request.expirySeconds ?? 3600) * 1000,
+        expiresAt,
         description: request.description,
       };
     } catch (error: unknown) {
@@ -845,6 +861,7 @@ export class SparkAdapter implements IProtocolAdapter {
           `On-chain withdrawal fee ${feeAmountSats} sats exceeds the sanity cap of ${feeCap} sats`,
         );
       }
+      assertWithinCallerFee(feeAmountSats, request);
       const result = await wallet.withdraw({
         onchainAddress: destination,
         amountSats: request.amount ?? 0,
@@ -1280,7 +1297,8 @@ export class SparkAdapter implements IProtocolAdapter {
   async getInvoiceStatus(params: { invoice: string }): Promise<{ status: string }> {
     this.assertConnected();
 
-    const requestId = this.invoiceRequestIds.get(params.invoice);
+    const requestIds = this.invoiceRequestIds;
+    const requestId = requestIds.get(params.invoice);
     if (!requestId) {
       // Invoice not tracked — might be from a previous session
       return { status: "Pending" };
@@ -1302,7 +1320,7 @@ export class SparkAdapter implements IProtocolAdapter {
         s === "PAYMENT_PREIMAGE_RECOVERED"
       ) {
         // Clean up tracked invoice on terminal state
-        this.invoiceRequestIds.delete(params.invoice);
+        requestIds.delete(params.invoice);
         return { status: "Succeeded" };
       }
       if (
@@ -1312,7 +1330,7 @@ export class SparkAdapter implements IProtocolAdapter {
         s === "REFUND_SIGNING_FAILED" ||
         s === "PAYMENT_PREIMAGE_RECOVERING_FAILED"
       ) {
-        this.invoiceRequestIds.delete(params.invoice);
+        requestIds.delete(params.invoice);
         return { status: "Failed" };
       }
       // INVOICE_CREATED, TRANSFER_CREATED, etc.

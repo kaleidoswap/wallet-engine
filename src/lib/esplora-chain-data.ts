@@ -40,6 +40,9 @@ export class EsploraChainDataError extends Error {
   }
 }
 
+/** Room for any real transaction: a full 4 MB block is 8 MB of hex. */
+const MAX_BODY_BYTES = 16 * 1024 * 1024
+
 const HEX64 = /^[0-9a-f]{64}$/
 const HEX = /^(?:[0-9a-f]{2})*$/
 
@@ -198,10 +201,37 @@ export class EsploraChainDataProvider implements IChainDataProvider {
           response.status
         )
       }
-      return await response.text()
+      return await readBody(response, path)
     } finally {
       clearTimeout(timer)
     }
+  }
+}
+
+async function readBody(response: Response, path: string): Promise<string> {
+  const tooLarge = () => new EsploraChainDataError(`Esplora GET /${path} response is too large`)
+  if (Number(response.headers?.get('content-length') ?? 0) > MAX_BODY_BYTES) {
+    await response.body?.cancel().catch(() => undefined)
+    throw tooLarge()
+  }
+  const reader = response.body?.getReader?.()
+  if (!reader) {
+    const text = await response.text()
+    if (text.length > MAX_BODY_BYTES) throw tooLarge()
+    return text
+  }
+  const decoder = new TextDecoder()
+  let text = ''
+  let size = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) return text + decoder.decode()
+    size += value.byteLength
+    if (size > MAX_BODY_BYTES) {
+      await reader.cancel().catch(() => undefined)
+      throw tooLarge()
+    }
+    text += decoder.decode(value, { stream: true })
   }
 }
 

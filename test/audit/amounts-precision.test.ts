@@ -293,9 +293,8 @@ describe('F6: msat→sat rounding is adapter-dependent (1500 msat = 1.5 sat)', (
   })
 })
 
-// ── U1 (UNVERIFIED impact): negative amount reaches the SDK boundary ───────
-describe('U1: payKeysend forwards unvalidated amounts to the node SDK (RgbAdapter.ts:552)', () => {
-  it('payKeysend({ amount: -5000 }) reaches client.rln.keysend as amt_msat: -5000', async () => {
+describe('RgbAdapter.payKeysend amounts', () => {
+  it('sends only positive safe integers, and an asset together with its amount', async () => {
     const calls: any[] = []
     const adapter = connectedRgbAdapter({
       rln: {
@@ -305,9 +304,19 @@ describe('U1: payKeysend forwards unvalidated amounts to the node SDK (RgbAdapte
         },
       },
     })
-    await adapter.payKeysend({ pubkey: 'a'.repeat(66), amount: -5000 })
-    console.log(`payKeysend(-5000 msat) -> SDK received ${JSON.stringify(calls[0])}`)
-    expect(calls[0].amt_msat).toBe(-5000) // no engine-side validation; node behaviour unknown
+    const pubkey = 'a'.repeat(66)
+    for (const amount of [-5000, 0, 1.5, Number.NaN, 2 ** 53]) {
+      await expect(adapter.payKeysend({ pubkey, amount })).rejects.toMatchObject({ code: 'BAD_AMOUNT' })
+      await expect(
+        adapter.payKeysend({ pubkey, amount: 5000, assetId: 'rgb:a', assetAmount: amount }),
+      ).rejects.toMatchObject({ code: 'BAD_AMOUNT' })
+    }
+    await expect(adapter.payKeysend({ pubkey, amount: 5000, assetId: 'rgb:a' })).rejects.toMatchObject({
+      code: 'BAD_AMOUNT',
+    })
+    expect(calls).toEqual([])
+    await adapter.payKeysend({ pubkey, amount: 5000, assetId: 'rgb:a', assetAmount: 7 })
+    expect(calls).toEqual([{ dest_pubkey: pubkey, amt_msat: 5000, asset_id: 'rgb:a', asset_amount: 7 }])
   })
 })
 

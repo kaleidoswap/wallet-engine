@@ -693,13 +693,48 @@ describe('adapters route Lightning through Intents', () => {
       })
     }
 
-    it(`${name}: the same prefixed invoice pays under a sufficient cap`, async () => {
-      const { intents, fund } = setup()
+    it(`${name}: the spend cap includes the Lightning fee ceiling before quoting`, async () => {
+      const { intents, fund, venue } = setup()
       const manager = new ProtocolManager({ policy: { maxAmountSat: 5000 } })
       manager.registerAdapter(make(intents))
       ;(manager as any).activeProtocol = 'ARKADE'
-      const res = await manager.sendPayment({ invoice: `LIGHTNING:${INV_5000}`, amount: 1 })
+      await expect(manager.sendPayment({ invoice: INV_5000, maxFeeSats: 50 })).rejects.toMatchObject({
+        name: 'PolicyError',
+        code: 'AMOUNT_OVER_GLOBAL_LIMIT',
+      })
+      expect(venue.prepareLightningSend).not.toHaveBeenCalled()
+      expect(fund).not.toHaveBeenCalled()
+    })
+
+    it(`${name}: the same prefixed invoice pays under a sufficient cap`, async () => {
+      const { intents, fund } = setup()
+      const manager = new ProtocolManager({ policy: { maxAmountSat: 5050 } })
+      manager.registerAdapter(make(intents))
+      ;(manager as any).activeProtocol = 'ARKADE'
+      const res = await manager.sendPayment({ invoice: `LIGHTNING:${INV_5000}`, amount: 1, maxFeeSats: 50 })
       expect(res).toMatchObject({ paymentHash: HASH_5000, amount: 5000, status: 'pending' })
+      expect(fund).toHaveBeenCalledWith(LOCKUP, 5050)
+    })
+
+    it(`${name}: a stricter connection fee ceiling is retained`, async () => {
+      const { intents, fund } = setup({ maxFeeBps: 20 })
+      const quoteSend = vi.spyOn(intents, 'quoteSend')
+      const manager = new ProtocolManager({ policy: { maxAmountSat: 5150 } })
+      manager.registerAdapter(make(intents))
+      ;(manager as any).activeProtocol = 'ARKADE'
+      await expect(manager.sendPayment({ invoice: INV_5000 })).rejects.toThrow(/ceiling/)
+      expect(quoteSend).toHaveBeenCalledWith(INV_5000, { maxFeeSats: 10 })
+      expect(fund).not.toHaveBeenCalled()
+    })
+
+    it(`${name}: the capability fee default is forwarded under policy`, async () => {
+      const { intents, fund } = setup({ maxFeeBps: 500 })
+      const quoteSend = vi.spyOn(intents, 'quoteSend')
+      const manager = new ProtocolManager({ policy: { maxAmountSat: 5150 } })
+      manager.registerAdapter(make(intents))
+      ;(manager as any).activeProtocol = 'ARKADE'
+      await expect(manager.sendPayment({ invoice: INV_5000 })).resolves.toMatchObject({ status: 'pending' })
+      expect(quoteSend).toHaveBeenCalledWith(INV_5000, { maxFeeSats: 150 })
       expect(fund).toHaveBeenCalledWith(LOCKUP, 5050)
     })
   }

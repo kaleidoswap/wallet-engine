@@ -77,25 +77,56 @@ export function buildUnifiedReceiveURI(p: UnifiedReceiveParams): string {
   return `bitcoin:${encodeURIComponent(p.btcAddress ?? '')}${qs ? `?${qs}` : ''}`
 }
 
-/** Parse a BIP321 unified URI back into its parts (Kaleido wallets use this on scan). */
+/** Keys this engine understands, so a `req-` prefixed one can be honoured. */
+const SUPPORTED_KEYS: ReadonlySet<string> = new Set([...Object.values(K), 'amount', 'label', 'message'])
+
+/**
+ * Query parameters under lowercase keys with a supported `req-` prefix removed;
+ * the first value of a repeated key wins. Null when the URI must not be paid:
+ * it requires a parameter this engine does not support, or repeats `amount`.
+ */
+function readParams(query: string): Map<string, string> | null {
+  const params = new Map<string, string>()
+  for (const [rawKey, value] of new URLSearchParams(query)) {
+    let key = rawKey.toLowerCase()
+    if (key.startsWith('req-')) {
+      key = key.slice('req-'.length)
+      if (!SUPPORTED_KEYS.has(key)) return null
+    }
+    if (!params.has(key)) params.set(key, value)
+    else if (key === 'amount') return null
+  }
+  return params
+}
+
+/** True when a `bitcoin:` URI may be paid; see `readParams`. */
+export function isSupportedPaymentURI(uri: string): boolean {
+  return parseUnifiedReceiveURI(uri) !== null
+}
+
+/**
+ * Parse a BIP321 unified URI back into its parts (Kaleido wallets use this on scan).
+ * Null for anything that is not a `bitcoin:` URI, and for one that must not be paid.
+ */
 export function parseUnifiedReceiveURI(uri: string): UnifiedReceiveParams | null {
   // Address is optional under BIP321 → allow an empty path.
   const m = (uri ?? '').trim().match(/^bitcoin:([^?]*)(?:\?(.*))?$/i)
   if (!m) return null
   const btcAddress = decodePath(m[1]) || undefined
-  const params = new URLSearchParams(m[2] ?? '')
+  const params = readParams(m[2] ?? '')
+  if (!params) return null
   return {
     btcAddress,
     // Invalid BTC amounts stay undefined rather than flowing into a send.
     amountBtc: toDecimalAmount(params.get('amount'), { maxDecimals: 8, max: MAX_BTC }),
-    label: params.get('label') ?? undefined,
-    lightningInvoice: params.get(K.lightning) ?? undefined,
-    lightningOffer: params.get(K.lno) ?? undefined,
-    sparkAddress: params.get(K.spark) ?? undefined,
-    arkadeAddress: params.get(K.ark) ?? undefined,
-    liquidAddress: params.get(K.liquid) ?? undefined,
-    rgbInvoice: params.get(K.rgb) ?? undefined,
-    assetId: params.get(K.assetId) ?? undefined,
+    label: params.get('label'),
+    lightningInvoice: params.get(K.lightning),
+    lightningOffer: params.get(K.lno),
+    sparkAddress: params.get(K.spark),
+    arkadeAddress: params.get(K.ark),
+    liquidAddress: params.get(K.liquid),
+    rgbInvoice: params.get(K.rgb),
+    assetId: params.get(K.assetId),
     // Asset amounts are in the asset's own display units, so no 8-decimal cap.
     assetAmount: toDecimalAmount(params.get(K.assetAmount)),
   }
@@ -104,7 +135,7 @@ export function parseUnifiedReceiveURI(uri: string): UnifiedReceiveParams | null
 /** Match the BIP21 decimal grammar instead of `Number()`'s hex/exponent forms. */
 const DECIMAL_AMOUNT = /^\d+(?:\.\d+)?$/
 
-function toDecimalAmount(v: string | null, opts: { maxDecimals?: number; max?: number } = {}): number | undefined {
+function toDecimalAmount(v: string | undefined, opts: { maxDecimals?: number; max?: number } = {}): number | undefined {
   if (v == null || !DECIMAL_AMOUNT.test(v)) return undefined
   const [, frac = ''] = v.split('.')
   if (opts.maxDecimals != null && frac.length > opts.maxDecimals) return undefined

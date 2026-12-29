@@ -13,7 +13,9 @@
  * change this guard must not paper over.
  */
 
-import { bech32, bech32m } from '@scure/base'
+import { base58check, bech32, bech32m } from '@scure/base'
+import { Address as BtcAddress, NETWORK, TEST_NETWORK } from '@scure/btc-signer'
+import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
 
 const BECH32_CHARSET = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l'
@@ -35,6 +37,41 @@ const BLECH32_CONST = 1n
 const BLECH32M_CONST = 0x455972a3350f7a1n
 const BLECH32_CHECKSUM_LEN = 12
 const BLINDING_KEY_LEN = 33
+
+export type OnchainAddressNetwork = 'mainnet' | 'testnet' | 'signet' | 'regtest'
+
+const REGTEST_NETWORK = { ...TEST_NETWORK, bech32: 'bcrt' }
+const BITCOIN_NETWORKS = {
+  mainnet: NETWORK,
+  testnet: TEST_NETWORK,
+  signet: TEST_NETWORK,
+  regtest: REGTEST_NETWORK,
+} as const
+
+interface LiquidAddressParams {
+  bech32: string
+  blech32: string
+  pubKeyHash: number
+  scriptHash: number
+  blinded: number
+}
+
+const LIQUID_TESTNET: LiquidAddressParams = {
+  bech32: 'tex',
+  blech32: 'tlq',
+  pubKeyHash: 36,
+  scriptHash: 19,
+  blinded: 23,
+}
+
+const LIQUID_NETWORKS: Record<OnchainAddressNetwork, LiquidAddressParams> = {
+  mainnet: { bech32: 'ex', blech32: 'lq', pubKeyHash: 57, scriptHash: 39, blinded: 12 },
+  testnet: LIQUID_TESTNET,
+  signet: LIQUID_TESTNET,
+  regtest: { bech32: 'ert', blech32: 'el', pubKeyHash: 235, scriptHash: 75, blinded: 4 },
+}
+
+const base58checkDecode = base58check(sha256).decode
 
 function blech32Polymod(values: number[]): bigint {
   let c = 1n
@@ -141,4 +178,45 @@ export function scriptPubKeyFromAddress(address: string): string {
   if (BLECH32_HRPS.has(hrp)) return segwitScript(decodeBlech32(address))
   if (BECH32_HRPS.has(hrp)) return segwitScript(decodeBech32(address))
   throw new Error(`Unsupported lockup address format: ${address.slice(0, 8)}…`)
+}
+
+/** Checksum- and network-validate a Bitcoin or Liquid transaction output address. */
+export function isAddressForChainNetwork(
+  address: string,
+  chain: 'bitcoin' | 'liquid',
+  network: OnchainAddressNetwork
+): boolean {
+  if (chain === 'bitcoin') {
+    try {
+      BtcAddress(BITCOIN_NETWORKS[network]).decode(address)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  const params = LIQUID_NETWORKS[network]
+  const lower = address.toLowerCase()
+  const separator = lower.lastIndexOf('1')
+  const hrp = separator > 0 ? lower.slice(0, separator) : ''
+  if (hrp === params.bech32 || hrp === params.blech32) {
+    try {
+      scriptPubKeyFromAddress(address)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  try {
+    const payload = base58checkDecode(address)
+    const unblinded = payload.length === 21 &&
+      (payload[0] === params.pubKeyHash || payload[0] === params.scriptHash)
+    const confidential = payload.length === 55 && payload[0] === params.blinded &&
+      (payload[2] === 2 || payload[2] === 3) &&
+      (payload[1] === params.pubKeyHash || payload[1] === params.scriptHash)
+    return unblinded || confidential
+  } catch {
+    return false
+  }
 }

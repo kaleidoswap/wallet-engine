@@ -8,6 +8,7 @@ import {
   type WalletSessionToken,
 } from "./wallet-session";
 import { DEFAULT_VTXO_THRESHOLD_SECONDS } from "./arkade-vtxo-lifecycle";
+import { ensureEventSource } from "./arkade-eventsource";
 import { log } from "./log";
 import { mnemonicToSeedSync, validateMnemonic } from "@scure/bip39";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
@@ -174,6 +175,11 @@ class ArkadeClientManager {
     );
   }
 
+  /** Tear down the initialization behind `pending`, unless a newer one replaced it. */
+  async cancelInitialize(pending: Promise<WalletSessionToken | null>): Promise<void> {
+    if (this.session.isPending(WALLET_SLOT, pending)) await this.disconnect();
+  }
+
   private async _doInitialize(
     config: ArkadeConfig,
     attempt: SessionAttempt,
@@ -239,6 +245,9 @@ class ArkadeClientManager {
         ) ?? new RestDelegateProvider(config.delegatorUrl)) as WalletConfig["delegateProvider"];
         log.info("[ArkadeClientManager] Delegation provider configured:", config.delegatorUrl);
       }
+
+      // This SDK opens its event stream through the global constructor only.
+      if (config.eventSource) ensureEventSource(config.eventSource);
 
       const created = await Wallet.create(walletConfig);
 

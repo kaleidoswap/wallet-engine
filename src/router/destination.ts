@@ -12,6 +12,7 @@ import { secp256k1 } from '@noble/curves/secp256k1.js'
 import { sha256 } from '@noble/hashes/sha2.js'
 
 import { ProtocolType, Layer, AddressFormat } from '../types/base'
+import { isSupportedPaymentURI } from '../receive/unifiedReceive'
 
 // Checksum-verified base58 decoder (double-SHA256), reused across calls. Uses
 // the same vetted primitives the rest of the engine already depends on.
@@ -144,7 +145,7 @@ const RE = {
 
 /** Pull a `lightning=` parameter out of a BIP21 URI, if present. */
 function extractLightning(uri: string): string | undefined {
-  const m = uri.match(/[?&]lightning=([^&]+)/i)
+  const m = uri.match(/[?&](?:req-)?lightning=([^&]+)/i)
   if (!m) return undefined
   // Malformed percent-encoding (hostile QR) must not throw out of the
   // classifier — treat it as no usable lightning parameter.
@@ -160,6 +161,10 @@ export function classifyDestination(raw: string): ClassifiedDestination {
 
   if (RE.bip21.test(dest)) {
     const addr = dest.slice('bitcoin:'.length).split('?')[0]
+    // No part of a URI with an unsupported required parameter may be paid.
+    if (!isSupportedPaymentURI(dest)) {
+      return { kind: 'UNKNOWN', layer: null, format: null, candidates: [], value: dest }
+    }
     const lightningFallback = extractLightning(dest)
     // Address-less BIP321 has no direct on-chain route; embedded rails remain.
     if (!addr) {

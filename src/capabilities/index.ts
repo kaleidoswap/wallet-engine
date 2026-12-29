@@ -2,6 +2,20 @@
 
 import { ProtocolType, Layer } from '../types/base'
 
+export type LightningFeeBudget =
+  | {
+      kind: 'fixed'
+      /** Fee ceiling used when the caller does not provide `maxFeeSats`. */
+      defaultMaxFeeSats: number
+      /** Whether the adapter still accepts the legacy `maxFee` request field. */
+      legacyMaxFeeAlias?: boolean
+    }
+  | {
+      kind: 'proportional'
+      /** Fee ceiling in basis points when the caller does not provide `maxFeeSats`. */
+      defaultMaxFeeBps: number
+    }
+
 export interface ProtocolCapabilities {
   protocol: ProtocolType
   /** Layers this protocol can move value on. */
@@ -19,6 +33,8 @@ export interface ProtocolCapabilities {
 
   /** Resolve non-Lightning payment terms through decodeInvoice before policy evaluation. */
   decodesNativePaymentTerms?: boolean
+  /** Maximum Lightning fee debited in addition to the invoice principal. */
+  lightningFeeBudget?: LightningFeeBudget
 
   // --- Behavioural quirks the UI/router must know about ---
   /** Spark: transfers are zero-fee. */
@@ -38,6 +54,17 @@ export interface ProtocolCapabilities {
   /** Maturity of the backing module — drives whether native fallback stays on. */
   maturity: 'beta' | 'stable'
 }
+
+export const SPARK_LIGHTNING_FEE_BUDGET = {
+  kind: 'fixed',
+  defaultMaxFeeSats: 1000,
+  legacyMaxFeeAlias: true,
+} as const satisfies LightningFeeBudget
+
+export const ARKADE_LIGHTNING_FEE_BUDGET = {
+  kind: 'proportional',
+  defaultMaxFeeBps: 300,
+} as const satisfies LightningFeeBudget
 
 /**
  * Single source of truth for what each protocol can do, keyed by ProtocolType.
@@ -63,6 +90,7 @@ export const PROTOCOL_CAPABILITIES: Record<ProtocolType, ProtocolCapabilities> =
   SPARK: {
     protocol: 'SPARK',
     decodesNativePaymentTerms: true,
+    lightningFeeBudget: SPARK_LIGHTNING_FEE_BUDGET,
     layers: ['BTC_SPARK', 'SPARK_SPARK', 'BTC_LN'],
     supportsOnchain: true, // via static/single-use deposit addresses
     supportsLightning: true,
@@ -79,6 +107,7 @@ export const PROTOCOL_CAPABILITIES: Record<ProtocolType, ProtocolCapabilities> =
   },
   ARKADE: {
     protocol: 'ARKADE',
+    lightningFeeBudget: ARKADE_LIGHTNING_FEE_BUDGET,
     layers: ['BTC_ARKADE', 'ARKADE_ARKADE', 'BTC_LN'],
     supportsOnchain: true, // boarding
     // Via Arkade Intents; a connected adapter lists `lightning-send` /

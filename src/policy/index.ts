@@ -25,7 +25,8 @@ export interface PolicyRequest {
   /** Protocol the operation runs on (the active adapter). */
   protocol?: ProtocolType
   /**
-   * Amount in satoshis for send/keysend/swap. Omitted when not known/applicable.
+   * Amount in satoshis for send/keysend/swap, or the most a PSBT can spend (the
+   * total of its inputs) for signPsbt. Omitted when not known/applicable.
    * For an asset-bearing send/keysend this is the satoshi carrier amount; the
    * asset itself is authorised separately through `assetId`/`assetAmount`.
    */
@@ -50,7 +51,7 @@ export interface CapabilityGrant {
   operations: PolicyOperation[]
   /** Protocols this grant may act on. Omit = any. */
   protocols?: ProtocolType[]
-  /** Per-transaction spend cap (sats) for send/keysend/swap. Omit = no grant cap. */
+  /** Per-transaction spend cap (sats) for send/keysend/swap/signPsbt. Omit = no grant cap. */
   maxAmountSat?: number
   /**
    * Per-asset raw-unit caps for asset-bearing send/keysend/swap. A grant that
@@ -95,7 +96,7 @@ export class PolicyError extends Error {
   }
 }
 
-const AMOUNT_OPS: ReadonlySet<PolicyOperation> = new Set(['send', 'keysend', 'swap'])
+const AMOUNT_OPS: ReadonlySet<PolicyOperation> = new Set(['send', 'keysend', 'swap', 'signPsbt'])
 
 /** Include every unified payment rail; unknown embedded rails fail closed. */
 function destinationKindsOf(destination: string): DestinationKind[] {
@@ -105,9 +106,11 @@ function destinationKindsOf(destination: string): DestinationKind[] {
   for (const method of receiveMethodsOf(parsed)) {
     const value = parsed[method]
     if (typeof value !== 'string' || value === '') continue
-    // The on-chain address is already covered by the outer BIP21 classification.
-    if (method === 'btcAddress') continue
-    kinds.push(classifyDestination(value).kind)
+    const { kind } = classifyDestination(value)
+    // A Bitcoin address is covered by the outer BIP21 kind; any other rail in
+    // the path is a destination of its own.
+    if (method === 'btcAddress' && kind === 'BTC_ONCHAIN') continue
+    kinds.push(kind)
   }
   return kinds
 }
@@ -250,8 +253,8 @@ export function evaluatePolicy(req: PolicyRequest, policy: SigningPolicy): Polic
   if (!grant.operations.includes(req.operation)) {
     return deny('OP_NOT_GRANTED', `grant '${grant.id}' may not '${req.operation}'`)
   }
-  if (grant.protocols && req.protocol && !grant.protocols.includes(req.protocol)) {
-    return deny('PROTOCOL_NOT_GRANTED', `grant '${grant.id}' may not act on ${req.protocol}`)
+  if (grant.protocols && (!req.protocol || !grant.protocols.includes(req.protocol))) {
+    return deny('PROTOCOL_NOT_GRANTED', `grant '${grant.id}' may not act on ${req.protocol ?? 'an unnamed protocol'}`)
   }
   if (carriesAsset) {
     const denied = checkAssetCap(req, grant, {

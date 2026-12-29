@@ -38,7 +38,7 @@ import { getCapabilities } from '../../capabilities'
 import { PROTOCOL_OPERATIONS } from '../../capabilities/operations'
 import { loadWdkModule } from './moduleLoader'
 import { decodeBolt11, isBolt11 } from '../../lib/bolt11'
-import { resolveSparkMaxFeeSats, sparkWithdrawalFeeSats } from '../../lib/spark-fee-budget'
+import { assertWithinCallerFee, resolveSparkMaxFeeSats, sparkWithdrawalFeeSats, type SparkFeeBudgetRequest } from '../../lib/spark-fee-budget'
 import {
   findLightningSendForInvoice,
   getLightningSendStatus,
@@ -49,7 +49,7 @@ import {
 } from '../../lib/spark-lightning-settlement'
 import { sweepWindow } from '../../lib/spark-deposit-sweep-window'
 import { claimStaticDeposits, supportsStaticDeposits } from '../../lib/spark-static-deposit'
-import { BaseWdkAdapter } from './BaseWdkAdapter'
+import { BaseWdkAdapter, type ConnectionAttempt } from './BaseWdkAdapter'
 import {
   formatAmount,
   mapTransferStatus,
@@ -148,53 +148,70 @@ export class SparkWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter 
     if (!cfg.mnemonic) {
       throw new ProtocolError('SparkWdkAdapter requires a mnemonic', 'SPARK', 'CONFIG')
     }
-    await this.releasePreviousConnection()
-    this.mnemonic = cfg.mnemonic
-    this.network = cfg.network ?? 'mainnet'
+    await this.openConnection((attempt) => this.openWallet(cfg, attempt))
+  }
+
+  private async openWallet(cfg: SparkAdapterConfig, attempt: ConnectionAttempt): Promise<void> {
+    const network = cfg.network ?? 'mainnet'
     // Injectable loader (RN injects a static require; Node/Vite use the import fallback).
     // @ts-ignore — declared as a workspace/optional dep; resolved at runtime.
     const mod = await loadWdkModule('@tetherto/wdk-wallet-spark', () => import('@tetherto/wdk-wallet-spark'))
     const WalletManagerSpark = mod.default ?? mod
     // Resolve to seed bytes so nsec/hex-rooted wallets bypass the WDK base's
     // BIP-39 string validation (which throws "The seed phrase is invalid").
-    this.manager = new WalletManagerSpark(resolveWalletSeed(cfg.mnemonic), {
-      network: SPARK_NETWORK_MAP[this.network] ?? 'MAINNET',
+    const manager = new WalletManagerSpark(resolveWalletSeed(cfg.mnemonic), {
+      network: SPARK_NETWORK_MAP[network] ?? 'MAINNET',
     })
-    this.account = await this.manager.getAccount(cfg.accountIndex ?? 0)
+    attempt.onAbandon(() => manager.dispose?.())
+    const account = await manager.getAccount(cfg.accountIndex ?? 0)
+    attempt.onAbandon(() => account?.dispose?.())
+    attempt.onAbandon(() => account?.cleanupConnections?.())
+    attempt.assertCurrent()
+    let identityPubKeyHex: string | null
     try {
-      this.identityPubKeyHex = toHexLower(await this.account.getIdentityKey?.()) || null
+      identityPubKeyHex = toHexLower(await account.getIdentityKey?.()) || null
     } catch {
-      this.identityPubKeyHex = null
+      identityPubKeyHex = null
     }
     // Lazy-load the SDK address helpers used to classify send destinations. Kept
     // out of the static import graph so this sub-path stays SDK-free until used.
     // @ts-ignore — resolved at runtime; a transitive dep of the WDK Spark module.
-    this.sdk = await loadWdkModule('@buildonspark/spark-sdk', () => import('@buildonspark/spark-sdk'))
+    const sdk = await loadWdkModule('@buildonspark/spark-sdk', () => import('@buildonspark/spark-sdk'))
     // Back the native sparkClientManager singleton with this adapter's SparkWallet,
     // so host glue reading Spark through it (Flashnet AMM, Orchestra bridge) keeps
     // working under the WDK backend — no second wallet, no derivation drift. Lazy
     // imported so spark-client-manager never enters this sub-path's static graph.
+    const glue = await import('../../lib/spark-client-manager').catch(() => null)
+    attempt.assertCurrent()
+
+    this.manager = manager
+    this.account = account
+    this.sdk = sdk
+    this.mnemonic = cfg.mnemonic
+    this.network = network
+    this.identityPubKeyHex = identityPubKeyHex
+    this.connected = true
     try {
-      const { sparkClientManager } = await import('../../lib/spark-client-manager')
-      sparkClientManager.adoptExternalWallet((this.account as any)?._wallet, this.network)
+      glue?.sparkClientManager.adoptExternalWallet((account as any)?._wallet, network)
     } catch {
       /* flashnet/bridge glue is optional — never block connect on it */
     }
-    this.connected = true
   }
 
   /** Release the externally adopted signing wallet during teardown. */
-  async disconnect(): Promise<void> {
+  protected override async releaseSession(): Promise<void> {
     const adopted = (this.account as any)?._wallet
-    try {
-      if (adopted) {
-        const { sparkClientManager } = await import('../../lib/spark-client-manager')
-        sparkClientManager.releaseExternalWallet(adopted)
-      }
-    } catch {
-      /* the glue is optional on connect; releasing it must not block teardown */
+    // A new map: a createInvoice() still in flight keeps writing to the old one.
+    this.invoiceRequestIds = new Map()
+    this.identityPubKeyHex = null
+    const releaseAdopted = async () => {
+      if (!adopted) return
+      const { sparkClientManager } = await import('../../lib/spark-client-manager')
+      sparkClientManager.releaseExternalWallet(adopted)
     }
-    await super.disconnect()
+    // The glue is optional on connect, so failing to release it is not a teardown failure.
+    const [teardown] = await Promise.allSettled([super.releaseSession(), releaseAdopted()])
+    if (teardown.status === 'rejected') throw teardown.reason
   }
 
   async getConnectionInfo(): Promise<ConnectionInfo> {
@@ -326,6 +343,7 @@ export class SparkWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter 
 
     // 1) Lightning receive (BOLT11) — when the caller targets the LN layer.
     if (request.layer === 'BTC_LN') {
+      const requestIds = this.invoiceRequestIds
       const r = await this.account.createLightningInvoice({
         amountSats: request.amount ?? 0,
         memo: request.description,
@@ -337,7 +355,7 @@ export class SparkWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter 
       const inv = r?.invoice
       const encoded = inv?.encodedInvoice ?? ''
       // Track the receive-request id so getInvoiceStatus can poll it later.
-      if (r?.id && encoded) this.invoiceRequestIds.set(encoded, r.id)
+      if (r?.id && encoded) requestIds.set(encoded, r.id)
       return {
         invoice: encoded,
         paymentHash: inv?.paymentHash ?? '',
@@ -353,6 +371,7 @@ export class SparkWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter 
         tokenIdentifier: request.asset,
         amount: request.assetAmount != null ? BigInt(request.assetAmount) : undefined,
         memo: request.description,
+        expiryTime: new Date(expiresAt),
       })
       return { invoice, paymentHash: '', amount: request.assetAmount, expiresAt, description: request.description }
     }
@@ -361,6 +380,7 @@ export class SparkWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter 
     const invoice: string = await this.account.createSparkSatsInvoice({
       amount: request.amount || undefined,
       memo: request.description,
+      expiryTime: new Date(expiresAt),
     })
     return { invoice, paymentHash: '', amount: request.amount, expiresAt, description: request.description }
   }
@@ -368,16 +388,17 @@ export class SparkWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter 
   /** Optional: explicit native Spark sats invoice (used by the receive UI). */
   async createSparkInvoice(request: InvoiceRequest): Promise<Invoice> {
     this.assertConnected()
+    const expiresAt = Date.now() + (request.expirySeconds ?? 3600) * 1000
     const invoice: string = await this.account.createSparkSatsInvoice({
       amount: request.amount || undefined,
       memo: request.description,
-      expiryTime: request.expirySeconds ? new Date(Date.now() + request.expirySeconds * 1000) : undefined,
+      expiryTime: new Date(expiresAt),
     })
     return {
       invoice,
       paymentHash: '',
       amount: request.amount,
-      expiresAt: Date.now() + (request.expirySeconds ?? 3600) * 1000,
+      expiresAt,
       description: request.description,
     }
   }
@@ -534,7 +555,7 @@ export class SparkWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter 
       // 3) On-chain BTC withdrawal (cooperative exit) via the raw wallet — the
       //    WDK withdraw option shape differs; use the proven native path.
       const amount = request.amount ?? 0
-      const result = await this.withdrawOnchain(destination, amount)
+      const result = await this.withdrawOnchain(destination, amount, request)
       return {
         paymentHash: result?.id ?? '',
         amount,
@@ -778,10 +799,11 @@ export class SparkWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter 
           : tsRaw
             ? new Date(tsRaw).getTime()
             : 0
+    const status = mapSparkStatus(t?.status)
     return {
       id: t?.id ?? t?.sparkId ?? '',
       type: isReceive ? 'receive' : 'send',
-      status: isDirectSparkTransfer(t) ? 'confirmed' : mapSparkStatus(t?.status),
+      status: status === 'pending' && isDirectSparkTransfer(t) ? 'confirmed' : status,
       timestamp,
       amount: Number(t?.totalValue ?? t?.value ?? 0),
       amountDisplay: '',
@@ -949,7 +971,11 @@ export class SparkWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter 
   }
 
   // --- On-chain / asset send ---------------------------------------------
-  private async withdrawOnchain(onchainAddress: string, amountSats: number): Promise<
+  private async withdrawOnchain(
+    onchainAddress: string,
+    amountSats: number,
+    budget: SparkFeeBudgetRequest = {},
+  ): Promise<
     Record<string, unknown> & { id?: string; fee?: { originalValue?: number } }
   > {
     const wallet = this.rawWallet
@@ -960,6 +986,7 @@ export class SparkWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter 
       quote.l1BroadcastFeeMedium?.originalValue,
       quote.userFeeMedium?.originalValue,
     )
+    assertWithinCallerFee(feeAmountSats, budget)
     return wallet.withdraw({
       onchainAddress,
       amountSats,
@@ -1070,14 +1097,15 @@ export class SparkWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter 
   // --- Invoice status -----------------------------------------------------
   async getInvoiceStatus(params: { invoice: string }): Promise<{ status: string }> {
     this.assertConnected()
-    const requestId = this.invoiceRequestIds.get(params.invoice)
+    const requestIds = this.invoiceRequestIds
+    const requestId = requestIds.get(params.invoice)
     if (!requestId) return { status: 'Pending' } // untracked (e.g. previous session)
     try {
       const request: any = await this.rawWallet.getLightningReceiveRequest(requestId)
       if (!request) return { status: 'Pending' }
       const s = request.status
       if (s === 'LIGHTNING_PAYMENT_RECEIVED' || s === 'TRANSFER_COMPLETED' || s === 'PAYMENT_PREIMAGE_RECOVERED') {
-        this.invoiceRequestIds.delete(params.invoice)
+        requestIds.delete(params.invoice)
         return { status: 'Succeeded' }
       }
       if (
@@ -1087,7 +1115,7 @@ export class SparkWdkAdapter extends BaseWdkAdapter implements IProtocolAdapter 
         s === 'REFUND_SIGNING_FAILED' ||
         s === 'PAYMENT_PREIMAGE_RECOVERING_FAILED'
       ) {
-        this.invoiceRequestIds.delete(params.invoice)
+        requestIds.delete(params.invoice)
         return { status: 'Failed' }
       }
       return { status: 'Pending' }

@@ -116,3 +116,29 @@ describe('N4: SparkClientManager readonly client vs teardown', () => {
     expect(clientB.builtFrom).toBe(SEED_B)
   })
 })
+
+describe('adopting another wallet', () => {
+  it('drops the cached readonly client and any pending initialization', async () => {
+    sparkClientManager.reset()
+    roState.pending.length = 0
+    const pendingInit = deferred<{ wallet: any }>()
+    sparkClientManager.setSdkFactory({ initializeWallet: async () => ({ wallet: fakeWallet('a') }) })
+    await sparkClientManager.initialize(cfg(SEED_A))
+    const building = sparkClientManager.getReadonlyClient()
+    await vi.waitFor(() => expect(roState.pending).toHaveLength(1))
+    roState.pending[0].resolve(undefined)
+    await building
+
+    const adopted = fakeWallet('adopted')
+    sparkClientManager.adoptExternalWallet(adopted, 'regtest')
+    await expect(sparkClientManager.getReadonlyClient()).rejects.toThrow(/without mnemonic/)
+
+    sparkClientManager.reset()
+    sparkClientManager.setSdkFactory({ initializeWallet: () => pendingInit.promise })
+    const late = sparkClientManager.initialize(cfg(SEED_B))
+    sparkClientManager.adoptExternalWallet(adopted, 'regtest')
+    pendingInit.resolve({ wallet: fakeWallet('b') })
+    expect(await late).toBeNull()
+    expect(sparkClientManager.getWallet()).toBe(adopted)
+  })
+})

@@ -9,6 +9,10 @@ export interface RequestedSwapTerms {
   fromAsset: string
   toAsset: string
   fromAmount?: unknown
+  /** Set to fix the output instead of, or as well as, the input. */
+  toAmount?: unknown
+  /** Caller's ceiling on the returned from-leg. Required without `fromAmount`. */
+  maxFromAmount?: unknown
 }
 
 export interface ReturnedSwapTerms {
@@ -74,6 +78,25 @@ function quoteTolerance(value: number | undefined): number {
   return tolerance
 }
 
+/** Refuse a request that leaves the from-leg unbounded. Call before asking the maker. */
+export function assertSwapQuoteRequest(
+  requested: Pick<RequestedSwapTerms, 'fromAmount' | 'toAmount' | 'maxFromAmount'>,
+): void {
+  if (requested.fromAmount == null && requested.toAmount == null) {
+    throw new ProtocolError('A swap quote needs a from or a to amount', 'RGB_LN', 'BAD_AMOUNT')
+  }
+  if (requested.fromAmount == null && requested.maxFromAmount == null) {
+    throw new ProtocolError(
+      'A swap quote by toAmount alone needs maxFromAmount',
+      'RGB_LN',
+      'MAX_FROM_AMOUNT_REQUIRED',
+    )
+  }
+  if (requested.maxFromAmount != null) {
+    toPositiveBaseUnits(requested.maxFromAmount, 'requested.maxFromAmount')
+  }
+}
+
 /** Bind maker assets exactly and limit from-leg divergence to caller policy. */
 export function validateSwapQuoteTerms(
   requested: RequestedSwapTerms,
@@ -92,27 +115,49 @@ export function validateSwapQuoteTerms(
     )
   }
 
-  const requestedAmount = toPositiveBaseUnits(requested.fromAmount, 'requested.fromAmount')
+  assertSwapQuoteRequest(requested)
   const returnedAmount = toPositiveBaseUnits(returned.fromAmount, 'quote.fromAmount')
   const toAmount = toPositiveBaseUnits(returned.toAmount, 'quote.toAmount')
   const toleranceBps = quoteTolerance(maxQuoteSlippageBps)
-  const difference = BigInt(Math.abs(returnedAmount - requestedAmount))
-  const divergenceNumerator = difference * 10_000n
-  const outsideTolerance =
-    divergenceNumerator > BigInt(requestedAmount) * BigInt(toleranceBps)
-
-  if (outsideTolerance) {
-    throw new ProtocolError(
-      'Maker quote from-leg diverges beyond the configured tolerance',
-      'RGB_LN',
-      'QUOTE_AMOUNT_DIVERGENCE',
-      {
-        requested: requestedAmount,
-        returned: returnedAmount,
-        toleranceBps,
-        divergenceBps: Number(divergenceNumerator) / requestedAmount,
-      },
-    )
+  if (requested.fromAmount != null) {
+    const requestedAmount = toPositiveBaseUnits(requested.fromAmount, 'requested.fromAmount')
+    const difference = BigInt(Math.abs(returnedAmount - requestedAmount))
+    const divergenceNumerator = difference * 10_000n
+    if (divergenceNumerator > BigInt(requestedAmount) * BigInt(toleranceBps)) {
+      throw new ProtocolError(
+        'Maker quote from-leg diverges beyond the configured tolerance',
+        'RGB_LN',
+        'QUOTE_AMOUNT_DIVERGENCE',
+        {
+          requested: requestedAmount,
+          returned: returnedAmount,
+          toleranceBps,
+          divergenceBps: Number(divergenceNumerator) / requestedAmount,
+        },
+      )
+    }
+  }
+  if (requested.maxFromAmount != null) {
+    const maxFromAmount = toPositiveBaseUnits(requested.maxFromAmount, 'requested.maxFromAmount')
+    if (returnedAmount > maxFromAmount) {
+      throw new ProtocolError(
+        'Maker quote from-leg is above the requested maximum',
+        'RGB_LN',
+        'QUOTE_AMOUNT_DIVERGENCE',
+        { maxFromAmount, returned: returnedAmount },
+      )
+    }
+  }
+  if (requested.toAmount != null) {
+    const requestedTo = toPositiveBaseUnits(requested.toAmount, 'requested.toAmount')
+    if (toAmount !== requestedTo) {
+      throw new ProtocolError(
+        'Maker quote to-leg does not match the requested amount',
+        'RGB_LN',
+        'QUOTE_AMOUNT_DIVERGENCE',
+        { requested: requestedTo, returned: toAmount },
+      )
+    }
   }
 
   return {

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { scriptPubKeyFromAddress } from '../src/lib/address-script'
+import { isAddressForChainNetwork, scriptPubKeyFromAddress } from '../src/lib/address-script'
 
 /**
  * The chain checks in BoltzChainSwap match a fetched transaction against the
@@ -73,5 +73,28 @@ describe('scriptPubKeyFromAddress', () => {
     )
     expect(() => scriptPubKeyFromAddress('')).toThrow(/Unsupported/)
     expect(() => scriptPubKeyFromAddress('bcrt1qlockup')).toThrow()
+  })
+})
+
+describe('isAddressForChainNetwork', () => {
+  const BTC_REGTEST = 'bcrt1pzflae0sdljvlsacfdce8aum8dtgd2f5fvpjujze8wa6azh45z8wsg0ulw9'
+  const LIQUID_REGTEST = 'ert1q25jaaa5xx0m596uz3gltyaqea2vptae4zgjav0'
+
+  it('accepts valid source-chain addresses only on their configured network', () => {
+    expect(isAddressForChainNetwork(BTC_REGTEST, 'bitcoin', 'regtest')).toBe(true)
+    expect(isAddressForChainNetwork(BTC_REGTEST, 'liquid', 'regtest')).toBe(false)
+    expect(isAddressForChainNetwork(BTC_REGTEST, 'bitcoin', 'mainnet')).toBe(false)
+    expect(isAddressForChainNetwork(LIQUID_REGTEST, 'liquid', 'regtest')).toBe(true)
+    expect(isAddressForChainNetwork(LIQUID_REGTEST, 'bitcoin', 'regtest')).toBe(false)
+    expect(isAddressForChainNetwork(LIQUID_REGTEST, 'liquid', 'testnet')).toBe(false)
+  })
+
+  it('keeps legacy addresses available with checksum and network validation', () => {
+    expect(isAddressForChainNetwork('1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2', 'bitcoin', 'mainnet')).toBe(true)
+    expect(isAddressForChainNetwork(
+      'VJL64Ep3rcngP4cScRme15q9i8MCNiuqWeiG3YbtduUidVyorg7nRsgmmF714QtH3sNpWB2CqsVVciQh',
+      'liquid',
+      'mainnet'
+    )).toBe(true)
   })
 })

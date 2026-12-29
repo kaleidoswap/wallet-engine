@@ -7,9 +7,10 @@
  */
 
 import { ProtocolError } from '../types/base'
+import { SPARK_LIGHTNING_FEE_BUDGET } from '../capabilities/index'
 
 /** Fee ceiling applied when a caller gives none. */
-export const DEFAULT_SPARK_MAX_FEE_SATS = 1000
+export const DEFAULT_SPARK_MAX_FEE_SATS = SPARK_LIGHTNING_FEE_BUDGET.defaultMaxFeeSats
 
 /**
  * Hard ceiling for an on-chain withdrawal fee: the protocol never
@@ -35,6 +36,19 @@ export function sparkWithdrawalFeeSats(amountSats: number, broadcast: unknown, u
     throw new ProtocolError('On-chain withdrawal fee exceeds the cap', 'SPARK', 'FEE_TOO_HIGH')
   }
   return total
+}
+
+/** Hold a withdrawal fee to the caller's own limit, when there is one. */
+export function assertWithinCallerFee(feeSats: number, request: SparkFeeBudgetRequest): void {
+  if (request.maxFeeSats == null && request.maxFee == null) return
+  const limit = resolveSparkMaxFeeSats(request)
+  if (!(feeSats <= limit)) {
+    throw new ProtocolError(
+      `On-chain withdrawal fee ${feeSats} sats exceeds the limit of ${limit} sats`,
+      'SPARK',
+      'FEE_TOO_HIGH',
+    )
+  }
 }
 
 /** `PaymentRequest.maxFeeSats`, plus the legacy `maxFee` alias some hosts still send. */

@@ -117,6 +117,8 @@ export class ArkadeIntentsStore {
   private readonly fundingPrefix: string
   /** Set once this scope has adopted its unscoped records. */
   private readonly adoptedKey: string
+  /** Same for the funding markers, which the first releases to adopt left behind. */
+  private readonly adoptedFundingKey: string
 
   constructor(
     private storage: IStorageProvider,
@@ -128,6 +130,7 @@ export class ArkadeIntentsStore {
     this.hashPrefix = base + 'ln:'
     this.fundingPrefix = base + 'funding:'
     this.adoptedKey = base + 'legacy-adopted'
+    this.adoptedFundingKey = base + 'legacy-funding-adopted'
   }
 
   /**
@@ -177,8 +180,23 @@ export class ArkadeIntentsStore {
    * wallet, while their unscoped original is still there to adopt.
    */
   async adoptLegacy(): Promise<void> {
-    const scope = this.scope
-    if (!scope) return
+    if (!this.scope) return
+    await this.adoptLegacyRecords(this.scope)
+    await this.adoptLegacyFunding()
+  }
+
+  /** Without its marker, a funded send that still reads `prepared` looks unfunded. */
+  private async adoptLegacyFunding(): Promise<void> {
+    if ((await this.storage.get(this.adoptedFundingKey)) != null) return
+    for (const [id, marker] of await new ArkadeIntentsStore(this.storage).listFundingMarkers()) {
+      if ((await this.get(id))?.legacyAdopted && !(await this.getFundingMarker(id))) {
+        await this.setFundingMarker(id, marker)
+      }
+    }
+    await this.storage.set(this.adoptedFundingKey, '1')
+  }
+
+  private async adoptLegacyRecords(scope: ArkadeIntentsStoreScope): Promise<void> {
     if ((await this.storage.get(this.adoptedKey)) != null) return
     const legacy = new ArkadeIntentsStore(this.storage)
     const legacyRecords = await legacy.list()

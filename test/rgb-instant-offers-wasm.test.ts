@@ -269,6 +269,16 @@ describe('RgbLibWasmAdapter instant offers', () => {
     })
   })
 
+  it('forgets a begun purchase with its session', async () => {
+    const adapter = connected(buyerAccount([]))
+    const { purchaseId } = await adapter.beginInstantOfferPurchase({ listing: LISTING, offer: TERMS })
+    const state = adapter as unknown as { account: unknown; online: unknown; connected: boolean }
+    const { account, online } = state
+    await adapter.disconnect()
+    Object.assign(state, { account, online, connected: true })
+    await expect(adapter.completeInstantOfferPurchase({ purchaseId })).rejects.toThrow(/Unknown or expired/)
+  })
+
   it('refuses above the spend limit and fails the purchase receive', async () => {
     const calls: any[] = []
     const adapter = connected(buyerAccount(calls))

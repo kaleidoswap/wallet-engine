@@ -46,7 +46,9 @@ export interface RoutePreference {
 /** Resolve the effective ordered layer list for a given asset id (if any). */
 export function layerPreferenceFor(pref: RoutePreference | undefined, assetId?: string): Layer[] | undefined {
   if (!pref) return undefined
-  if (assetId && pref.perAsset && pref.perAsset[assetId]) return pref.perAsset[assetId]
+  if (assetId && pref.perAsset && Object.prototype.hasOwnProperty.call(pref.perAsset, assetId)) {
+    return pref.perAsset[assetId]
+  }
   return pref.layers
 }
 

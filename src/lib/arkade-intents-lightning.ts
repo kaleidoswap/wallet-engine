@@ -24,6 +24,7 @@ import {
   type ArkadeIntentsRecord,
 } from '../swap/arkade-intents-store'
 import { ErrorCode, ProtocolError } from '../types/base'
+import { ARKADE_LIGHTNING_FEE_BUDGET } from '../capabilities/index'
 
 /** Host settings for the Intents corridor. Pass `{}` to take every default. */
 export interface ArkadeIntentsConfig {
@@ -68,7 +69,6 @@ function corridorRoot(makerUrl: string): string {
   return url.toString().replace(/\/+$/, '')
 }
 
-const DEFAULT_MAX_FEE_BPS = 300
 const DEFAULT_RECONCILE_MS = 30_000
 const CARD_TTL_SECONDS = 300
 const SEND_ROUTE = 'arkade:BTC->lightning:BTC'
@@ -301,6 +301,8 @@ export class ArkadeIntentsLightning {
   private card: { limits: CardLimits; at: number } | null = null
   private initPromise: Promise<ArkadeIntentsVenueLike | null> | null = null
   private resumed = false
+  /** Set by stop(), for good: a new connection builds a new instance. */
+  private stopped = false
   private ownStore: Promise<ArkadeIntentsStore> | null = null
   private owner?: IWallet
 
@@ -308,7 +310,7 @@ export class ArkadeIntentsLightning {
 
   /** A helper and its cached store belong to one connected wallet. */
   private wallet(): IWallet {
-    const wallet = this.deps.getWallet()
+    const wallet = this.stopped ? null : this.deps.getWallet()
     if (!wallet || (this.owner && this.owner !== wallet)) {
       throw new ProtocolError('Arkade Intents wallet changed', 'ARKADE', 'SESSION_SUPERSEDED')
     }
@@ -359,12 +361,13 @@ export class ArkadeIntentsLightning {
 
   /** Initialize the venue from config unless the host already has one. Never throws. */
   async start(): Promise<boolean> {
-    if (!this.enabled) return false
+    if (!this.enabled || this.stopped) return false
     const pending = this.initPromise ??= this.initVenue().catch((error: unknown) => {
       log.warn('[ArkadeIntents] Venue init failed; Lightning on Arkade unavailable:', error)
       return null
     })
     const venue = await pending
+    if (this.stopped) return false
     if (this.initPromise === pending) this.initPromise = null
     if (!venue || !this.isAvailable()) return false
     if (!this.timer && !this.resumed) {
@@ -392,10 +395,13 @@ export class ArkadeIntentsLightning {
       const mod = await loadArkadeIntentsModule()
       transport = mod.kaleidoswapHttpTransport(url)
     }
+    const store = await this.store()
+    // stop() ran meanwhile: never open a venue for a disconnected wallet.
+    if (this.stopped) return null
     await arkadeIntentsClientManager.initialize(wallet, {
       arkServerUrl: this.deps.arkServerUrl,
       transport,
-      store: await this.store(),
+      store,
     })
     return arkadeIntentsClientManager.getVenue(wallet)
   }
@@ -408,7 +414,9 @@ export class ArkadeIntentsLightning {
     }, ms)
   }
 
+  /** End this instance with its connection. In-flight sends still record their outcome. */
   stop(): void {
+    this.stopped = true
     if (this.timer) clearInterval(this.timer)
     this.timer = null
     this.initPromise = null
@@ -471,10 +479,15 @@ export class ArkadeIntentsLightning {
     return { raw, paymentHash: decoded.paymentHash, amountSats, expiresAt: decoded.expiresAtUnixSeconds }
   }
 
-  private feeCeiling(amountSats: number, maxFeeSats?: number): number {
-    if (maxFeeSats != null) return maxFeeSats
-    const bps = this.deps.config.maxFeeBps ?? DEFAULT_MAX_FEE_BPS
-    return Math.ceil((amountSats * bps) / 10_000)
+  feeCeiling(amountSats: number, maxFeeSats?: number): number {
+    if (!Number.isSafeInteger(amountSats) || amountSats < 0) throw new Error('Invalid Lightning amount')
+    const bps = this.deps.config.maxFeeBps ?? ARKADE_LIGHTNING_FEE_BUDGET.defaultMaxFeeBps
+    if (maxFeeSats == null && (!Number.isSafeInteger(bps) || bps < 0)) throw new Error('Invalid maxFeeBps')
+    const fee = maxFeeSats ?? Number((BigInt(amountSats) * BigInt(bps) + 9_999n) / 10_000n)
+    if (!Number.isSafeInteger(fee) || fee < 0 || !Number.isSafeInteger(amountSats + fee)) {
+      throw new Error('Invalid maxFeeSats')
+    }
+    return fee
   }
 
   /** The solver card's published Lightning limits (HTTP solvers only), cached. */
@@ -578,6 +591,8 @@ export class ArkadeIntentsLightning {
     const venue = await this.venue()
     const existing = await this.existingSwapFor(facts, opts)
     if (existing) return existing
+    // Refuses an unusable limit before the solver ties a swap to this payment hash.
+    const maxFeeSats = this.feeCeiling(facts.amountSats, opts.maxFeeSats)
     await this.checkCardLimits(facts.amountSats)
     let prepared: Record<string, any>
     try {
@@ -598,7 +613,6 @@ export class ArkadeIntentsLightning {
     const store = await this.store()
     await store.linkPaymentHash(facts.paymentHash, id)
     const feeSats = fundAmountSats - toAmount
-    const maxFeeSats = this.feeCeiling(facts.amountSats, opts.maxFeeSats)
     const quote: ArkadeLightningSendQuote = {
       id,
       invoice: facts.raw,
@@ -782,6 +796,16 @@ export class ArkadeIntentsLightning {
     // Persisted before anything moves: from here on this quote counts as funded.
     const claimed = await store.claimFundingMarker(id, { startedAt }, this.deps.fundingLock)
     if (claimed) return this.alreadyClaimed(venue, store, record, claimed)
+    // Another context may have finished this swap, and dropped its marker, since the read above.
+    const current = await store.get(id)
+    if (current?.phase !== 'prepared') {
+      await store.removeFundingMarker(id)
+      throw new ProtocolError(
+        `Arkade Intents swap ${id} is already ${current?.phase ?? 'gone'}; it is not funded again`,
+        'ARKADE',
+        'QUOTE_USED',
+      )
+    }
     let fundingTxid: string
     try {
       if (arkadeIntentsClientManager.getVenue(this.wallet()) !== venue) {
@@ -1045,12 +1069,14 @@ export class ArkadeIntentsLightning {
       case 'prepared':
       case 'cancelled': {
         const marker = await store.getFundingMarker(id)
-        if (!marker) {
+        // A cancelled send may have been funded after its marker was dropped.
+        const fundedLate = !marker && before.phase === 'cancelled' && (await this.lockupFunded(before))
+        if (!marker && !fundedLate) {
           throw new ProtocolError('This swap was never funded; there is nothing to refund', 'ARKADE', 'NOTHING_TO_REFUND')
         }
-        if (marker.fundingTxid) {
+        if (fundedLate || marker?.fundingTxid) {
           // Funded, but the venue never learned it: track it before refunding.
-          before = { ...before, phase: 'funded', fundingTxid: marker.fundingTxid }
+          before = { ...before, phase: 'funded', ...(marker?.fundingTxid ? { fundingTxid: marker.fundingTxid } : {}) }
           await store.put(before)
         }
         // Without a txid the funding call failed midway; the venue's refund
