@@ -3,7 +3,10 @@ name: Publish to npm
 # Publishes @kaleidoswap/wallet-engine to npm.
 #   - Automatically on a pushed version tag (e.g. `git tag v1.0.0-beta.3 && git push --tags`).
 #   - Or manually via "Run workflow" (workflow_dispatch).
-# Requires repo secret NPM_TOKEN (an npm automation token with publish rights to @kaleidorg).
+# Moves a dist-tag instead when `version` names an already-published version:
+# npm refuses to republish a version, so `npm publish --tag` cannot do it.
+# Both authenticate as an npm trusted publisher, which npm ties to this file name,
+# so no npm token is stored.
 
 on:
   push:
@@ -14,14 +17,21 @@ on:
         description: 'npm dist-tag (leave blank to auto: beta for prereleases, latest otherwise)'
         required: false
         default: ''
+      version:
+        description: 'Move dist_tag (default latest) to this published version, without publishing'
+        required: false
+        default: ''
 
 permissions:
-  # Least privilege everywhere: npm publishes via NPM_TOKEN, not GITHUB_TOKEN.
   contents: read
 
 jobs:
   publish:
+    if: ${{ !inputs.version }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing and provenance
     # This environment requires a reviewer before the job can run.
     environment: npm-release
     steps:
@@ -42,7 +52,7 @@ jobs:
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 20
+          node-version: 22
           registry-url: 'https://registry.npmjs.org'
           cache: pnpm
 
@@ -93,9 +103,51 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "Publishing $VERSION with dist-tag '$TAG'"
 
+      # Trusted publishing needs npm 11.5.1 or later.
+      - name: Install the npm CLI used to publish
+        run: npm install --global npm@11.21.3 --ignore-scripts --no-audit --no-fund
+
       - name: Publish
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           DIST_TAG: ${{ steps.disttag.outputs.tag }}
         # The build and its checks ran above; publish only uploads, with no lifecycle scripts.
         run: npm publish --ignore-scripts --access public --tag "$DIST_TAG"
+
+  set-tag:
+    if: ${{ inputs.version }}
+    runs-on: ubuntu-latest
+    environment: npm-release
+    concurrency:
+      group: npm-dist-tag
+      cancel-in-progress: false
+    permissions:
+      id-token: write # npm trusted publishing
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          registry-url: 'https://registry.npmjs.org'
+
+      # npm dist-tag over trusted publishing needs npm 11.21.0 or later.
+      - name: Install the npm CLI used to move the tag
+        run: npm install --global npm@11.21.3 --ignore-scripts --no-audit --no-fund
+
+      - name: Verify the version is published
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if ! npm view "@kaleidoswap/wallet-engine@$VERSION" version >/dev/null 2>&1; then
+            echo "::error::@kaleidoswap/wallet-engine@$VERSION is not published"
+            exit 1
+          fi
+
+      - name: Move the dist-tag
+        env:
+          VERSION: ${{ inputs.version }}
+          TAG: ${{ inputs.dist_tag || 'latest' }}
+        run: |
+          set -euo pipefail
+          echo "Before:"; npm view @kaleidoswap/wallet-engine dist-tags --json
+          npm dist-tag add "@kaleidoswap/wallet-engine@$VERSION" "$TAG"
+          echo "After:"; npm view @kaleidoswap/wallet-engine dist-tags --json

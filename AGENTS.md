@@ -109,5 +109,5 @@ unprompted, and never with mainnet funds.
   narrate obvious code, restate the SDK's own docs, or inline API listings that
   drift; a load-bearing quirk or a fail-closed rationale is worth keeping, at
   the shortest length that still carries it.
-- Releases: tag → `publish.yml`. Moving a dist-tag is a separate manual
-  `dist-tag.yml` dispatch, never `npm publish`.
+- Releases: tag → `publish.yml`. Moving a dist-tag is a manual dispatch
+  of `publish.yml` with `version` set, never `npm publish`.

@@ -6,7 +6,6 @@ on:
   pull_request:
 
 permissions:
-  # Least privilege everywhere: npm publishes via NPM_TOKEN, not GITHUB_TOKEN.
   contents: read
 
 jobs:

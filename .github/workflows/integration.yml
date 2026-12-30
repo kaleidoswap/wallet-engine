@@ -56,7 +56,6 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  # Least privilege everywhere: npm publishes via NPM_TOKEN, not GITHUB_TOKEN.
   contents: read
 
 jobs:
